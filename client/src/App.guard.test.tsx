@@ -2,6 +2,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryObserver } from "@tanstack/react-query";
 import App from "./App";
 import { queryClient } from "./lib/queryClient";
 import { CENTRAL_LOGIN_MARK } from "@/pages/admin-login";
@@ -114,6 +115,23 @@ describe("admin guard", () => {
     expect(screen.getByText("測試登出")).toBeTruthy();
     fireEvent.click(link);
     expect(screen.queryByText("重新登入")).toBeNull();
+  });
+
+  it("reloads failed data when the user comes back after logging in again", async () => {
+    const staff = async () => json({ id: -2, name: "測試甲", authKind: "staff", employeeCode: "9000001", permissions: [] });
+    me = staff;
+    render(<App />);
+    await screen.findByText("測試登出");
+    me = async () => json({ message: "請先登入管理後台" }, 401);
+    const load = vi.fn(async () => { if (me !== staff) throw new Error("載入失敗"); return "資料"; });
+    const observer = new QueryObserver(queryClient, { queryKey: ["custom"], queryFn: load });
+    const stop = observer.subscribe(() => {});
+    fireEvent.click(await screen.findByText("重新登入"));
+    me = staff;
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(observer.getCurrentResult().data).toBe("資料"));
+    expect(screen.queryByText("重新登入")).toBeNull();
+    stop();
   });
 
   it("shows no re-login bar when a request fails but the login is still valid", async () => {

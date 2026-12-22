@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient, REQUEST_FAILED_EVENT } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -133,12 +133,27 @@ function GuardMessage({ title, detail, action, onAction, disabled }: { title: st
 // 不直接換到登入頁，否則填到一半的表單會不見；cookie 跨分頁共用，在新分頁登入後原頁就能繼續
 function SessionExpiredBar() {
   const [expired, setExpired] = useState(false);
+  const needsReload = useRef(false);
   useEffect(() => {
-    const check = () => {
-      fetch("/api/admin/me", { credentials: "include" }).then((res) => setExpired(res.status === 401), () => {});
+    const check = async () => {
+      const res = await fetch("/api/admin/me", { credentials: "include" }).catch(() => null);
+      if (!res) return;
+      setExpired(res.status === 401);
+      if (res.status === 401) {
+        needsReload.current = true;
+      } else if (res.ok && needsReload.current) {
+        // 查詢不會自己重抓，重新登入後要補抓過期期間失敗的資料
+        needsReload.current = false;
+        void queryClient.refetchQueries({ predicate: (query) => query.state.status === "error" });
+      }
     };
+    const onFocus = () => { if (needsReload.current) void check(); };
     window.addEventListener(REQUEST_FAILED_EVENT, check);
-    return () => window.removeEventListener(REQUEST_FAILED_EVENT, check);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener(REQUEST_FAILED_EVENT, check);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
   if (!expired) return null;
   return (
