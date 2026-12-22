@@ -7,6 +7,35 @@ import { apiRequest } from "@/lib/queryClient";
 
 const IS_DEV = import.meta.env.DEV;
 
+export const CENTRAL_LOGIN_MARK = "central-login-at";
+const LOOP_WINDOW_MS = 15_000;
+
+// 隱私模式等情況下讀寫 sessionStorage 會丟例外，記號只用來防迴圈，失敗就略過
+export function clearCentralLoginMark() {
+  try { sessionStorage.removeItem(CENTRAL_LOGIN_MARK); } catch {}
+}
+
+function cameBackTooSoon() {
+  try { return Date.now() - Number(sessionStorage.getItem(CENTRAL_LOGIN_MARK)) < LOOP_WINDOW_MS; } catch { return false; }
+}
+
+function goToCentralLogin() {
+  try { sessionStorage.setItem(CENTRAL_LOGIN_MARK, String(Date.now())); } catch {}
+  window.location.replace("/__auth/login?return_to=" + encodeURIComponent(currentUrl()));
+}
+
+// 目前網址，去掉只給登入頁看的參數
+function currentUrl(legacy = false) {
+  const { pathname, search, hash } = window.location;
+  const params = new URLSearchParams(search);
+  params.delete("central");
+  if (legacy) params.set("legacy", "1");
+  else params.delete("legacy");
+  const query = params.toString();
+  // 開頭多個斜線會被當成別的網站
+  return pathname.replace(/^\/+/, "/") + (query ? `?${query}` : "") + hash;
+}
+
 interface AdminLoginProps {
   onLoginSuccess: () => void;
 }
@@ -16,14 +45,27 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
   const [error, setError] = useState("");
   const [processing, setProcessing] = useState(false);
   const [options, setOptions] = useState<{ sharedPasswordEnabled: boolean; lineEnabled: boolean }>();
+  const [central, setCentral] = useState<"checking" | "redirecting" | "stuck" | "off">(() =>
+    window.location.pathname === "/admin/line-callback" || new URLSearchParams(window.location.search).get("legacy") === "1"
+      ? "off"
+      : "checking");
+
+  const [failure] = useState(() => new URLSearchParams(window.location.search).get("central"));
 
   useEffect(() => {
     let active = true;
+    // 用過就拿掉，否則重新整理或之後登出會再看到舊訊息
+    if (failure) window.history.replaceState({}, "", currentUrl());
     fetch("/api/admin/login-options", { credentials: "include" }).then(async (res) => {
       if (!res.ok) throw new Error("無法讀取登入設定");
       const data = await res.json();
-      if (active) setOptions(data);
-    }).catch((err) => { if (active) setError(err.message); });
+      if (!active) return;
+      setOptions(data);
+      if (central === "off") return;
+      if (data.centralLogin !== true) setCentral("off");
+      else if (failure === "down" || failure === "denied" || cameBackTooSoon()) setCentral("stuck");
+      else { setCentral("redirecting"); goToCentralLogin(); }
+    }).catch((err) => { if (active) { setError(err.message); setCentral("off"); } });
     const params = new URLSearchParams(window.location.search);
     if (window.location.pathname === "/admin/line-callback") {
       if (params.has("error")) setError("LINE 登入已取消，請重新登入");
@@ -37,6 +79,11 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
     }
     return () => { active = false; };
   }, []);
+
+  function finishLogin() {
+    if (new URLSearchParams(window.location.search).has("legacy")) window.history.replaceState({}, "", currentUrl());
+    onLoginSuccess();
+  }
 
   async function handleLineLogin() {
     setProcessing(true);
@@ -60,7 +107,7 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
       const res = await apiRequest("POST", "/api/admin/login", { password });
       const data = await res.json();
       if (data.id !== undefined) {
-        onLoginSuccess();
+        finishLogin();
       }
     } catch (err: any) {
       setError(err.message || "登入失敗");
@@ -76,13 +123,36 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
       const res = await apiRequest("POST", "/api/admin/dev-login", {});
       const data = await res.json();
       if (data.id !== undefined) {
-        onLoginSuccess();
+        finishLogin();
       }
     } catch (err: any) {
       setError(err.message || "快速登入失敗");
     } finally {
       setProcessing(false);
     }
+  }
+
+  if (central === "checking" || central === "redirecting") {
+    return (
+      <div className="min-h-screen flex items-center justify-center gap-2 text-muted-foreground">
+        <Loader2 className="h-8 w-8 animate-spin" />
+        {central === "redirecting" && <p>正在前往員工登入…</p>}
+      </div>
+    );
+  }
+
+  if (central === "stuck") {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <Card className="w-full max-w-sm p-8 text-center space-y-4">
+          <p role="alert" className="font-semibold">{failure === "denied" ? "此帳號沒有排班後台權限" : failure === "down" ? "登入中心暫時無法連線" : "登入沒有完成"}</p>
+          {failure === "denied"
+            ? <form method="post" action="/__auth/logout"><Button type="submit" className="w-full">換帳號登入</Button></form>
+            : <Button type="button" className="w-full" onClick={() => { setCentral("redirecting"); goToCentralLogin(); }}>再試一次</Button>}
+          <Button asChild variant="outline" className="w-full"><a href={currentUrl(true)}>使用舊登入</a></Button>
+        </Card>
+      </div>
+    );
   }
 
   return (

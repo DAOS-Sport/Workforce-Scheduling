@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-type Actor = { kind: "personal" | "shared_password" | "employee" | "system"; employeeId?: number; name?: string };
+type Actor = { kind: "personal" | "shared_password" | "employee" | "system" | "staff"; employeeId?: number; employeeCode?: string; name?: string };
 type Item = { id: string; entity: string; recordId: string; employeeId: number | null; at: string; action: string; actor: Actor; before: unknown; after: unknown };
 type Timeline = { items: Item[]; nextCursor: string | null };
 const entities = [
@@ -17,6 +17,7 @@ const taipei = new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", dateS
 function actorLabel(actor: Actor) {
   if (actor.kind === "shared_password") return "共用密碼";
   if (actor.kind === "system") return "排程／系統";
+  if (actor.kind === "staff") return `員工登入：${actor.employeeCode && actor.name ? `${actor.name}（${actor.employeeCode}）` : "身分未提供"}`;
   const person = actor.employeeId && actor.name ? `${actor.name}（${actor.employeeId}）` : "身分未提供";
   return `${actor.kind === "personal" ? "個人帳號" : "員工入口"}：${person}`;
 }

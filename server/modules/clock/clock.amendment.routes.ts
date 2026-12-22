@@ -10,6 +10,7 @@
 import { type Express } from "express";
 import { type Server } from "http";
 import { clockService } from "./clock.service";
+import { currentAdmin } from "../../shared/middleware/adminIdentity";
 
 export function mountClockAmendmentRoutes(_httpServer: Server, app: Express): void {
   app.post("/api/portal/clock-amendment", async (req, res) => {
@@ -50,8 +51,9 @@ export function mountClockAmendmentRoutes(_httpServer: Server, app: Express): vo
     try {
       const id = parseInt(req.params.id);
       const { status, reviewNote } = req.body;
-      const adminId = req.session.adminId || 0;
-      const adminName = req.session.adminName || "管理員";
+      const admin = currentAdmin(req);
+      const adminId = admin?.id ?? 0;
+      const adminName = admin?.name || "管理員";
       const updated = await clockService.approveAmendment(id, status, reviewNote, adminId, adminName);
       res.json(updated);
     } catch (err: any) {

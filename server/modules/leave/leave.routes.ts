@@ -3,6 +3,7 @@ import { type Server } from "http";
 import { leaveService } from "./leave.service";
 import { ok, created, fail } from "../../shared/http/response";
 import { requireAdmin } from "../../shared/middleware/requireAdmin";
+import { currentAdmin } from "../../shared/middleware/adminIdentity";
 
 export function mountLeaveRoutes(_httpServer: Server, app: Express): void {
   app.post("/api/leave-requests/:id/revoke", requireAdmin, async (req, res) => {
@@ -48,8 +49,9 @@ export function mountLeaveRoutes(_httpServer: Server, app: Express): void {
   app.patch("/api/leave-requests/:id", requireAdmin, async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const adminId = req.session.adminId || 0;
-      const adminName = req.session.adminName || "管理員";
+      const admin = currentAdmin(req);
+      const adminId = admin?.id ?? 0;
+      const adminName = admin?.name || "管理員";
       ok(res, await leaveService.review(id, req.body?.status, req.body?.reviewNote, adminId, adminName));
     } catch (err: any) {
       fail(res, err.status || 500, err.message);
@@ -71,8 +73,9 @@ export function mountLeaveRoutes(_httpServer: Server, app: Express): void {
       if (!employeeId || !year || totalHours === undefined) {
         return fail(res, 400, "缺少必要欄位 employeeId / year / totalHours");
       }
-      const adminId = req.session.adminId || 0;
-      const adminName = req.session.adminName || "管理員";
+      const admin = currentAdmin(req);
+      const adminId = admin?.id ?? 0;
+      const adminName = admin?.name || "管理員";
       ok(res, await leaveService.adjustBalance(Number(employeeId), Number(year), Number(totalHours), adminId, adminName));
     } catch (err: any) {
       fail(res, err.status || 500, err.message);

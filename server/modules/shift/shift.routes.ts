@@ -27,9 +27,10 @@ import {
   batchUpdateShifts,
   copyShiftsFromPreviousMonth,
 } from "./shift.service";
+import { currentAdmin } from "../../shared/middleware/adminIdentity";
 
 function actorOf(req: Request): string {
-  return req.session.adminName || "admin";
+  return currentAdmin(req)?.name || "admin";
 }
 
 function failShiftWrite(res: Response, err: any) {

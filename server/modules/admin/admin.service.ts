@@ -10,14 +10,20 @@ import { httpError } from "../../shared/errors";
 import { ADMIN_PAGES, ADMIN_PERMISSION_KEYS, DEFAULT_ADMIN_ROLES, defaultPermissions } from "@shared/admin-permissions";
 import { adminRepository } from "./admin.repository";
 import { exchangeLoginCode, fetchLoginProfile } from "../../adapters/line";
+import { STAFF_ADMIN_ID } from "../../shared/middleware/adminIdentity";
+import type { StaffIdentity } from "../../../vendor/daos-auth-client/daos-auth-client.mjs";
 
 export interface AdminIdentity {
   id: number;
   name: string;
   role?: string;
-  authKind: "personal" | "shared_password";
+  authKind: "personal" | "shared_password" | "staff";
+  employeeCode?: string;
   permissions: string[];
 }
+
+/** 會寫進 session 的舊登入身分。中央登入不寫 session。 */
+export type SessionAdminIdentity = AdminIdentity & { authKind: "personal" | "shared_password" };
 
 export const adminService = {
   async loginOptions() {
@@ -52,7 +58,7 @@ export const adminService = {
     return adminRepository.saveSharedPasswordEnabled(enabled);
   },
 
-  async authenticate(password: string | undefined): Promise<AdminIdentity> {
+  async authenticate(password: string | undefined): Promise<SessionAdminIdentity> {
     if (!await adminRepository.sharedPasswordEnabled()) throw httpError(403, "共用密碼登入已停用，請使用個人 LINE 登入");
     if (!password) {
       throw httpError(400, "請輸入密碼");
@@ -67,7 +73,7 @@ export const adminService = {
     return this.resolveAdminIdentity();
   },
 
-  async resolveAdminIdentity(): Promise<AdminIdentity> {
+  async resolveAdminIdentity(): Promise<SessionAdminIdentity> {
     if (!await adminRepository.sharedPasswordEnabled()) throw httpError(401, "共用密碼登入已停用");
     return { id: -1, name: "共用管理員", authKind: "shared_password", permissions: [...ADMIN_PERMISSION_KEYS] };
   },
@@ -79,7 +85,8 @@ export const adminService = {
 
   async resolveSession(session: { adminId?: number; adminAuthKind?: string; adminLineId?: string }): Promise<AdminIdentity> {
     if (!session.adminId) throw httpError(401, "請先登入管理後台");
-    if (session.adminAuthKind !== "personal") return this.resolveAdminIdentity();
+    if (session.adminAuthKind === "shared_password") return this.resolveAdminIdentity();
+    if (session.adminAuthKind !== "personal") throw httpError(401, "請先登入管理後台");
     const employee = await employeeService.getEmployee(session.adminId);
     if (!employee || employee.status !== "active" || !session.adminLineId || employee.lineId !== session.adminLineId) throw httpError(401, "個人帳號已停用或 LINE 綁定已變更，請重新登入");
     const matches = (await employeeService.getEmployeesByLineId(session.adminLineId)).filter((row) => row.status === "active");
@@ -87,6 +94,12 @@ export const adminService = {
     const permissions = await this.permissionsForRole(employee.role);
     if (!permissions.some((key) => key.endsWith(":read"))) throw httpError(403, "此角色沒有後台權限");
     return { id: employee.id, name: employee.name, role: employee.role, authKind: "personal", permissions };
+  },
+
+  async resolveStaffIdentity(staff: Pick<StaffIdentity, "employeeCode" | "name" | "roles">): Promise<AdminIdentity> {
+    const permissions = [...new Set((await Promise.all(staff.roles.map((role) => this.permissionsForRole(role)))).flat())];
+    if (!permissions.some((key) => key.endsWith(":read"))) throw httpError(403, "此角色沒有後台權限");
+    return { id: STAFF_ADMIN_ID, name: staff.name, authKind: "staff", employeeCode: staff.employeeCode, permissions };
   },
 
   async authenticateLine(code: string, redirectUri: string) {

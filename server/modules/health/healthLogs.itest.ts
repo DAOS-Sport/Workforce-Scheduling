@@ -16,6 +16,7 @@ async function withHealthApp(run: (base: string) => Promise<void>) {
   // This fixture creates an authenticated cookie; production credential checking is outside this route test.
   app.post("/__test/login", (req, res) => {
     req.session.adminId = 1;
+    req.session.adminAuthKind = "shared_password";
     res.sendStatus(204);
   });
   app.use(gateAdminApi);

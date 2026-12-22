@@ -1,13 +1,13 @@
 import type { Express, Request } from "express";
 import type { Server } from "http";
 import { randomBytes } from "node:crypto";
-import { adminService, type AdminIdentity } from "./admin.service";
+import { adminService, type SessionAdminIdentity } from "./admin.service";
 import { withAuditActor } from "../../shared/audit/actor";
 
 async function saveSession(req: Request) {
   await new Promise<void>((resolve, reject) => req.session.save((err) => err ? reject(err) : resolve()));
 }
-async function establishSession(req: Request, identity: AdminIdentity, lineId = "") {
+async function establishSession(req: Request, identity: SessionAdminIdentity, lineId = "") {
   await new Promise<void>((resolve, reject) => req.session.regenerate((err) => err ? reject(err) : resolve()));
   req.session.adminId = identity.id;
   req.session.adminName = identity.name;
@@ -17,8 +17,8 @@ async function establishSession(req: Request, identity: AdminIdentity, lineId = 
 }
 
 export function mountAdminAuthRoutes(_httpServer: Server, app: Express): void {
-  app.get("/api/admin/login-options", async (_req, res) => {
-    try { res.json(await adminService.loginOptions()); }
+  app.get("/api/admin/login-options", async (req, res) => {
+    try { res.json({ ...await adminService.loginOptions(), centralLogin: !!req.app.locals.daosAuth }); }
     catch { res.status(503).json({ message: "無法讀取登入設定" }); }
   });
   app.post("/api/admin/login", async (req, res) => {
@@ -60,7 +60,7 @@ export function mountAdminAuthRoutes(_httpServer: Server, app: Express): void {
     } catch (err: any) { res.status(err.status || 500).json({ message: err.message }); }
   });
   app.get("/api/admin/me", async (req, res) => {
-    try { res.json(await adminService.resolveSession(req.session)); }
+    try { res.json(req.staff ? await adminService.resolveStaffIdentity(req.staff) : await adminService.resolveSession(req.session)); }
     catch (err: any) { res.status(err.status || 500).json({ message: err.message }); }
   });
   app.post("/api/admin/logout", (req, res) => {

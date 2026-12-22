@@ -29,6 +29,10 @@ export const DATABASE_URL = warnEnv("DATABASE_URL");
 export const SESSION_SECRET = warnEnv("SESSION_SECRET");
 export const ADMIN_PASSWORD = warnEnv("ADMIN_PASSWORD");
 
+// 員工中央登入（選填；沒設就停用，由 server/bootstrap/daosAuth.ts 直接讀取，不在這裡警告）：
+//   DAOS_AUTH_ISSUER、DAOS_AUTH_CLIENT_ID（預設 scheduling）、DAOS_AUTH_CLIENT_SECRET、
+//   DAOS_AUTH_COOKIE_SECRET、DAOS_AUTH_BASE_URL
+
 // ── LINE ─────────────────────────────────────────────────────────────────────
 export const LINE_CHANNEL_ACCESS_TOKEN = warnEnv("LINE_CHANNEL_ACCESS_TOKEN");
 export const LINE_CHANNEL_SECRET = warnEnv("LINE_CHANNEL_SECRET");

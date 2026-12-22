@@ -121,7 +121,7 @@ export default function ClockRecordsPage() {
   const { data: records = [], isLoading } = useQuery<ClockRecord[]>({
     queryKey: ["/api/clock-records", startDate, endDate],
     queryFn: async () => {
-      const res = await fetch(`/api/clock-records?startDate=${startDate}&endDate=${endDate}`);
+      const res = await apiRequest("GET", `/api/clock-records?startDate=${startDate}&endDate=${endDate}`);
       return res.json();
     },
     enabled: activeTab === "records",
@@ -131,7 +131,7 @@ export default function ClockRecordsPage() {
     queryKey: ["/api/clock-amendments", amendmentFilter],
     queryFn: async () => {
       const url = amendmentFilter === "pending" ? "/api/clock-amendments?status=pending" : "/api/clock-amendments";
-      const res = await fetch(url);
+      const res = await apiRequest("GET", url);
       return res.json();
     },
     enabled: activeTab === "amendments",
@@ -141,7 +141,7 @@ export default function ClockRecordsPage() {
     queryKey: ["/api/overtime-requests", overtimeFilter],
     queryFn: async () => {
       const url = overtimeFilter === "pending" ? "/api/overtime-requests?status=pending" : "/api/overtime-requests";
-      const res = await fetch(url);
+      const res = await apiRequest("GET", url);
       return res.json();
     },
     enabled: activeTab === "overtime",

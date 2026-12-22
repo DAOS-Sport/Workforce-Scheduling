@@ -1,4 +1,4 @@
-import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryFunction } from "@tanstack/react-query";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
@@ -54,7 +54,13 @@ export const getQueryFn: <T>(options: {
     return await res.json();
   };
 
+// 很多頁面會自訂錯誤訊息，從 error 看不出是不是 401，所以只通知有請求失敗
+export const REQUEST_FAILED_EVENT = "api-request-failed";
+const reportFailure = () => { window.dispatchEvent(new Event(REQUEST_FAILED_EVENT)); };
+
 export const queryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: reportFailure }),
+  mutationCache: new MutationCache({ onError: reportFailure }),
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),

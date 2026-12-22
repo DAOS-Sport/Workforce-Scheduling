@@ -1,6 +1,7 @@
 import { type Express, type Response } from "express";
 import { type Server } from "http";
 import { syncService, type TriggerResult } from "./sync.service";
+import { currentAdmin } from "../../shared/middleware/adminIdentity";
 
 /** 202 when the same job is still running elsewhere; the caller may trigger again later. */
 async function respond(res: Response, result: Promise<TriggerResult>): Promise<void> {
@@ -21,7 +22,7 @@ export function mountSyncRoutes(_httpServer: Server, app: Express): void {
   });
 
   app.post("/api/admin/trigger-weekly-schedule", async (req, res) => {
-    if (!req.session.adminId) {
+    if (!currentAdmin(req)) {
       return res.status(401).json({ message: "未登入" });
     }
     try {
@@ -32,7 +33,7 @@ export function mountSyncRoutes(_httpServer: Server, app: Express): void {
   });
 
   app.post("/api/admin/trigger-weekly-late-report", async (req, res) => {
-    if (!req.session.adminId) {
+    if (!currentAdmin(req)) {
       return res.status(401).json({ message: "未登入" });
     }
     try {

@@ -2,6 +2,7 @@ import express, { type Express } from "express";
 import type { Server } from "http";
 import { log } from "../shared/log";
 import { installSession, ensureSessionTable } from "./session";
+import { installDaosAuth } from "./daosAuth";
 import { globalErrorHandler, requestContext } from "../shared/http/errorHandler";
 import { runWithRequestId } from "../shared/http/requestId";
 import { buildHttpServer } from "./http";
@@ -40,6 +41,7 @@ export async function createApp(): Promise<Express> {
     console.error("[session] 建立 session 表失敗:", err);
   }
   installSession(app);
+  installDaosAuth(app);
 
   app.use(
     express.json({
