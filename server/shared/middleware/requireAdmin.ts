@@ -2,7 +2,8 @@ import type { Request, Response, NextFunction } from "express";
 import { OPEN_API_PATHS, OPEN_API_PREFIXES } from "../../config/openApiPrefixes";
 import { canonicalAdminPath, hasPermission } from "@shared/admin-permissions";
 import { allowsAdminRequest } from "../../modules/admin/admin.policy";
-import { withAuditActor } from "../audit/actor";
+import { withAuditActor, type AuditActor } from "../audit/actor";
+import type { AdminIdentity } from "../../modules/admin/admin.service";
 
 /**
  * Single source of truth for the admin-cookie guard used across every
@@ -15,14 +16,24 @@ import { withAuditActor } from "../audit/actor";
  *      defensive even when the global gate already covered them.
  */
 
+/** 中央登入優先，否則舊 session；兩者都沒有回 null。 */
+async function resolveIdentity(req: Request): Promise<AdminIdentity | null> {
+  if (!req.staff && !req.session?.adminId) return null;
+  const { adminService } = await import("../../modules/admin/admin.service");
+  return req.staff ? adminService.resolveStaffIdentity(req.staff) : adminService.resolveSession(req.session);
+}
+
+function auditActorOf(identity: AdminIdentity): AuditActor {
+  if (identity.authKind === "staff") return { kind: "staff", employeeCode: identity.employeeCode, name: identity.name };
+  if (identity.authKind === "personal") return { kind: "personal", employeeId: identity.id, name: identity.name };
+  return { kind: "shared_password" };
+}
+
 export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  if (!req.session?.adminId) return res.status(401).json({ message: "請先登入管理後台" });
   try {
-    const { adminService } = await import("../../modules/admin/admin.service");
-    const identity = await adminService.resolveSession(req.session);
-    return withAuditActor(identity.authKind === "personal"
-      ? { kind: "personal", employeeId: identity.id, name: identity.name }
-      : { kind: "shared_password" }, next);
+    const identity = await resolveIdentity(req);
+    if (!identity) return res.status(401).json({ message: "請先登入管理後台" });
+    return withAuditActor(auditActorOf(identity), next);
   } catch (err: any) { return res.status(err.status || 503).json({ message: err.status ? err.message : "無法確認管理員身分" }); }
 }
 
@@ -39,10 +50,15 @@ export async function gateAdminApi(req: Request, res: Response, next: NextFuncti
   if (!path.startsWith("/api/") && !summerAsset) return next();
   if (OPEN_API_PREFIXES.some((p) => path.startsWith(p))) return next();
   if (OPEN_API_PATHS.some((p) => path === p)) return next();
-  if (!req.session?.adminId) return res.status(401).json({ message: "請先登入管理後台" });
+  // 薪資班表頁是瀏覽器直接開的，啟用中央登入時沒登入就導去登入，不回 JSON。
+  const loginFirst = summerAsset && Boolean(req.app?.locals.daosAuth);
+  const goToLogin = () => res.redirect(303, `/__auth/login?return_to=${encodeURIComponent(req.originalUrl)}`);
   try {
-    const { adminService } = await import("../../modules/admin/admin.service");
-    const identity = await adminService.resolveSession(req.session);
+    const identity = await resolveIdentity(req);
+    if (!identity) {
+      if (loginFirst) return goToLogin();
+      return res.status(401).json({ message: "請先登入管理後台" });
+    }
     let policyBody = req.body;
     const employeePatch = /^\/api\/employees\/([0-9]+)$/.exec(path);
     const identityFields = ["role", "isAdmin", "lineId", "status"] as const;
@@ -55,9 +71,15 @@ export async function gateAdminApi(req: Request, res: Response, next: NextFuncti
       policyBody = { ...policyBody };
       for (const key of identityFields) if (Object.prototype.hasOwnProperty.call(policyBody, key) && policyBody[key] === current[key]) delete policyBody[key];
     }
-    if (!allowsAdminRequest(identity.permissions, path, req.method, policyBody)) return res.status(403).json({ message: "沒有此頁面或操作的權限" });
-    return withAuditActor(identity.authKind === "personal"
-      ? { kind: "personal", employeeId: identity.id, name: identity.name }
-      : { kind: "shared_password" }, next);
-  } catch (err: any) { return res.status(err.status || 503).json({ message: err.status ? err.message : "無法確認管理員權限" }); }
+    if (!allowsAdminRequest(identity.permissions, path, req.method, policyBody)) {
+      if (summerAsset && req.staff) return res.redirect(303, "/");
+      return res.status(403).json({ message: "沒有此頁面或操作的權限" });
+    }
+    return withAuditActor(auditActorOf(identity), next);
+  } catch (err: any) {
+    // 首頁會顯示「沒有此系統權限」並能換帳號；這一頁自己沒有出口。
+    if (summerAsset && req.staff && err.status === 403) return res.redirect(303, "/");
+    if (loginFirst && err.status === 401) return goToLogin();
+    return res.status(err.status || 503).json({ message: err.status ? err.message : "無法確認管理員權限" });
+  }
 }

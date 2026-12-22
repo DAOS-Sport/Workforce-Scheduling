@@ -3599,7 +3599,7 @@ async function savePendingChanges(){
       setSyncStatus('error','儲存衝突：請先複製未存內容，再重新整理確認');
       return;
     }
-    setSyncStatus('error','儲存失敗，重試中…');
+    setSyncStatus('error',err.status===401?'登入已過期：請開新分頁登入後台，本頁會自動續存':'儲存失敗，重試中…');
     // backoff 重試；保留 _dirty=true，不更新 _lastEditTime（避免餓死輪詢）
     _saveRetryDelay=Math.min((_saveRetryDelay||1000)*2,10000);
     clearTimeout(_saveRetryTimer);

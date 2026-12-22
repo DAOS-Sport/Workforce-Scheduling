@@ -78,16 +78,17 @@ export default function AvailabilityPage() {
     queryKey: ["/api/system-config/availability_window"],
     queryFn: async () => {
       const res = await fetch("/api/system-config/availability_window");
-      if (!res.ok) return null;
+      if (!res.ok) throw new Error("Failed to fetch");
       return res.json();
     },
   });
 
+  // 儲存會整包覆寫，讀取失敗若當成空值，再存就會清掉其他月份
   const { data: holidayConfigData } = useQuery<{ key: string; value: string | null; updatedAt?: string | null } | null>({
     queryKey: ["/api/system-config/monthly_holidays"],
     queryFn: async () => {
       const res = await fetch("/api/system-config/monthly_holidays");
-      if (!res.ok) return null;
+      if (!res.ok) throw new Error("Failed to fetch");
       return res.json();
     },
   });
@@ -287,7 +288,7 @@ export default function AvailabilityPage() {
             size="sm"
             className="mt-3 h-8 text-xs gap-1.5"
             onClick={() => saveWindowMutation.mutate(windowForm)}
-            disabled={saveWindowMutation.isPending}
+            disabled={saveWindowMutation.isPending || !windowConfigData}
             data-testid="button-save-window"
           >
             <Save className="h-3.5 w-3.5" />
@@ -340,7 +341,7 @@ export default function AvailabilityPage() {
               size="sm"
               className="h-8 text-xs gap-1.5"
               onClick={() => saveHolidayMutation.mutate(Array.from(holidaySet))}
-              disabled={saveHolidayMutation.isPending}
+              disabled={saveHolidayMutation.isPending || !holidayConfigData}
               data-testid="button-save-holidays"
             >
               <Save className="h-3.5 w-3.5" />

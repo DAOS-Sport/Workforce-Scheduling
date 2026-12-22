@@ -49,3 +49,8 @@ it("shows an unreadable query and an unattributed portal operator honestly", asy
   view();
   expect(await screen.findByText("員工入口：身分未提供")).toBeTruthy();
 });
+it("labels a central staff operator with name and employee code", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ items: [{ ...item, actor: { kind: "staff", employeeCode: "9000001", name: "測試甲" } }], nextCursor: null }) }));
+  view();
+  expect(await screen.findByText("員工登入：測試甲（9000001）")).toBeTruthy();
+});

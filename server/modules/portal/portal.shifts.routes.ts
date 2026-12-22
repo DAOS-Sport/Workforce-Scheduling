@@ -11,6 +11,7 @@ import { type Express } from "express";
 import { type Server } from "http";
 import { portalService } from "./portal.service";
 import { ok, fail } from "../../shared/http/response";
+import { currentAdmin } from "../../shared/middleware/adminIdentity";
 
 function extractLineUserId(req: import("express").Request): string | undefined {
   return (req.header("x-line-user-id") as string | undefined) ??
@@ -36,7 +37,7 @@ export function mountPortalShiftsRoutes(_httpServer: Server, app: Express): void
       const { employeeId, certificateImageUrl } = req.body;
       const auth = await portalService.verifyCaller(parseInt(employeeId), extractLineUserId(req));
       if (!auth.ok) return fail(res, auth.status, auth.message ?? "未授權", { code: auth.code });
-      const actor = req.session.adminName || "admin:certificate";
+      const actor = currentAdmin(req)?.name || "admin:certificate";
       ok(res, await portalService.updateShiftCertificate(shiftId, parseInt(employeeId), certificateImageUrl, actor));
     } catch (err: any) {
       fail(res, err.status || 500, err.message);

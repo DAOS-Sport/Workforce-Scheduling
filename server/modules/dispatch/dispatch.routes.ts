@@ -2,6 +2,7 @@ import { type Express } from "express";
 import { type Server } from "http";
 import { dispatchService } from "./dispatch.service";
 import { ok, created, fail } from "../../shared/http/response";
+import { currentAdmin } from "../../shared/middleware/adminIdentity";
 
 export function mountDispatchRoutes(_httpServer: Server, app: Express): void {
   app.get("/api/dispatch-shifts/:regionCode/:startDate/:endDate", async (req, res) => {
@@ -48,7 +49,7 @@ export function mountDispatchRoutes(_httpServer: Server, app: Express): void {
 
   app.delete("/api/dispatch-shifts/:id", async (req, res) => {
     try {
-      const actor = (req.session as any)?.user?.username || "admin";
+      const actor = currentAdmin(req)?.name || "admin";
       await dispatchService.remove(parseInt(req.params.id), actor);
       ok(res, { success: true });
     } catch (err: any) {
@@ -58,7 +59,7 @@ export function mountDispatchRoutes(_httpServer: Server, app: Express): void {
 
   app.post("/api/dispatch-shifts/:id/restore", async (req, res) => {
     try {
-      const actor = (req.session as any)?.user?.username || "admin";
+      const actor = currentAdmin(req)?.name || "admin";
       ok(res, await dispatchService.restore(parseInt(req.params.id), actor));
     } catch (err: any) {
       fail(res, err.status || 500, err.message);

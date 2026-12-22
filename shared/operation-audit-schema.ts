@@ -1,8 +1,10 @@
 import { boolean, integer, jsonb, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
 
 export type AuditActorSnapshot = {
-  kind: "personal" | "shared_password" | "employee" | "system";
+  kind: "personal" | "shared_password" | "employee" | "system" | "staff";
   employeeId?: number;
+  /** 中央登入者的員工編號（kind 為 staff）。 */
+  employeeCode?: string;
   name?: string;
 };
 

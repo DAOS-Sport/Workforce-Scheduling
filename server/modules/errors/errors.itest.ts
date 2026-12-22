@@ -263,6 +263,7 @@ describe("the log follows one request", () => {
     const app = await createApp();
     app.post("/api/probe-session", (req, res) => {
       req.session.adminId = 1;
+      req.session.adminAuthKind = "shared_password";
       req.session.save(() => res.json({ ok: true }));
     });
     app.post("/api/probe", (_req, res) => {

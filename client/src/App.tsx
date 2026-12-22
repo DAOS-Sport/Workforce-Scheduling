@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Switch, Route, useLocation } from "wouter";
-import { queryClient } from "./lib/queryClient";
+import { queryClient, REQUEST_FAILED_EVENT } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -25,7 +25,7 @@ import LeaveRequestsPage from "@/pages/leave-requests";
 import { Redirect } from "wouter";
 import PortalPage from "@/pages/portal";
 import LiffClockInPage from "@/pages/liff-clock-in";
-import AdminLoginPage from "@/pages/admin-login";
+import AdminLoginPage, { clearCentralLoginMark } from "@/pages/admin-login";
 import MobileHrPage from "@/pages/mobile-hr";
 import GuidelineAcksPage from "@/pages/guideline-acks";
 import SopPage from "@/pages/sop";
@@ -35,6 +35,7 @@ import PermissionsPage from "@/pages/permissions";
 import AuditPage from "@/pages/audit";
 import { ADMIN_PAGES, canReadPage, canonicalAdminPath } from "@shared/admin-permissions";
 import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 function AdminRouter({ permissions }: { permissions: string[] }) {
   const [location] = useLocation();
@@ -97,20 +98,98 @@ function AdminLayout({ adminName, onLogout, permissions }: { adminName: string; 
   );
 }
 
+type AdminMe = { id: number; name: string; permissions: string[]; authKind?: string };
+
+// 中央登出要讓瀏覽器整頁換到中央的登出頁，fetch 做不到
+function submitCentralLogout() {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = "/__auth/logout";
+  document.body.appendChild(form);
+  form.submit();
+}
+
+async function isCentralSession() {
+  try {
+    const res = await fetch("/__auth/status", { credentials: "include" });
+    return (await res.json()).loggedIn === true;
+  } catch {
+    return false;
+  }
+}
+
+function GuardMessage({ title, detail, action, onAction, disabled }: { title: string; detail?: string; action: string; onAction: () => void; disabled?: boolean }) {
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center">
+      <div role="alert" className="space-y-2">
+        <h1 className="text-xl font-bold">{title}</h1>
+        {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
+      </div>
+      <Button variant="outline" onClick={onAction} disabled={disabled}>{action}</Button>
+    </div>
+  );
+}
+
+// 不直接換到登入頁，否則填到一半的表單會不見；cookie 跨分頁共用，在新分頁登入後原頁就能繼續
+function SessionExpiredBar() {
+  const [expired, setExpired] = useState(false);
+  const needsReload = useRef(false);
+  useEffect(() => {
+    const check = async () => {
+      const res = await fetch("/api/admin/me", { credentials: "include" }).catch(() => null);
+      if (!res) return;
+      setExpired(res.status === 401);
+      if (res.status === 401) {
+        needsReload.current = true;
+      } else if (res.ok && needsReload.current) {
+        // 查詢不會自己重抓，重新登入後要補抓過期期間失敗的資料
+        needsReload.current = false;
+        void queryClient.refetchQueries({ predicate: (query) => query.state.status === "error" });
+      }
+    };
+    const onFocus = () => { if (needsReload.current) void check(); };
+    window.addEventListener(REQUEST_FAILED_EVENT, check);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener(REQUEST_FAILED_EVENT, check);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
+  if (!expired) return null;
+  return (
+    <div role="alert" className="fixed inset-x-0 top-0 z-[100] flex flex-wrap items-center justify-center gap-3 bg-amber-100 p-3 text-sm text-amber-950 shadow">
+      <span>登入已過期。請在新分頁重新登入，再回到這一頁繼續操作。</span>
+      <Button asChild size="sm"><a href="/" target="_blank" rel="noreferrer" onClick={() => setExpired(false)}>重新登入</a></Button>
+    </div>
+  );
+}
+
 function AdminGuard() {
   const [authKey, setAuthKey] = useState(0);
-  const { data, isLoading } = useQuery<{ id: number; name: string; permissions: string[] }>({
+  const { data, isLoading, refetch } = useQuery<{ me?: AdminMe; forbidden?: string }>({
     queryKey: ["/api/admin/me", authKey],
     queryFn: async () => {
       const res = await fetch("/api/admin/me", { credentials: "include" });
-      if (!res.ok) throw new Error("未登入");
-      return res.json();
+      if (res.status === 401) return {};
+      if (res.status === 403) {
+        const body = await res.json().catch(() => null);
+        return { forbidden: body?.message || "此帳號沒有後台權限" };
+      }
+      if (!res.ok) throw new Error("無法確認登入狀態");
+      return { me: await res.json() };
     },
     retry: false,
   });
 
+  // 401 以外代表登入流程已完成，下次未登入要能再自動導向
+  useEffect(() => {
+    if (data?.me || data?.forbidden) clearCentralLoginMark();
+  }, [data]);
+
   const handleLogout = async () => {
+    // 這一頁載入後，身分可能已在別的分頁換過，所以兩邊都要登出
     await fetch("/api/admin/logout", { method: "POST", credentials: "include" });
+    if (await isCentralSession()) return submitCentralLogout();
     queryClient.clear();
     setAuthKey((k) => k + 1);
   };
@@ -123,11 +202,23 @@ function AdminGuard() {
     );
   }
 
-  if (!data?.id) {
+  if (!data) {
+    return <GuardMessage title="暫時無法確認登入狀態" action="重試" onAction={() => void refetch()} />;
+  }
+
+  if (data.forbidden) {
+    // 這裡不能自動導去登入，同一個帳號會一直被 403 彈回來
+    return <GuardMessage title="沒有此系統權限" detail={data.forbidden} action="換帳號登入" onAction={handleLogout} />;
+  }
+
+  if (!data.me?.id) {
     return <AdminLoginPage onLoginSuccess={() => { queryClient.clear(); setAuthKey((k) => k + 1); }} />;
   }
 
-  return <AdminLayout adminName={data.name} onLogout={handleLogout} permissions={data.permissions} />;
+  return <>
+    <SessionExpiredBar />
+    <AdminLayout adminName={data.me.name} onLogout={handleLogout} permissions={data.me.permissions} />
+  </>;
 }
 
 function AppRouter() {

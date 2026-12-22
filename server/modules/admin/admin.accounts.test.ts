@@ -18,7 +18,8 @@ async function withApp(run: (request: (path: string, body?: unknown) => Promise<
   const app = express();
   app.use(express.json());
   app.use(session({ secret: "test-only", resave: false, saveUninitialized: false }));
-  app.post("/_old-shared", (req, res) => { req.session.adminId = 7; res.json({ ok: true }); });
+  app.post("/_old-shared", (req, res) => { req.session.adminId = 7; req.session.adminAuthKind = "shared_password"; res.json({ ok: true }); });
+  app.post("/_no-kind", (req, res) => { req.session.adminId = 7; delete (req.session as any).adminAuthKind; res.json({ ok: true }); });
   const server = app.listen(0);
   mountAdminAuthRoutes(server, app);
   app.use(gateAdminApi);
@@ -120,11 +121,14 @@ describe("personal LINE and legacy shared admin sessions", () => {
     });
   });
 
-  it("treats a pre-upgrade adminId-only session as shared, and does not confuse it with the employee", async () => {
+  it("treats a shared session with a positive adminId as shared, and rejects a session without an auth kind", async () => {
     await withApp(async (request) => {
       await request("/_old-shared", {});
       expect(await (await request("/api/admin/me")).json()).toMatchObject({ id: -1, authKind: "shared_password" });
       mocks.enabled.mockResolvedValue(false);
+      expect((await request("/api/admin/me")).status).toBe(401);
+      mocks.enabled.mockResolvedValue(true);
+      await request("/_no-kind", {});
       expect((await request("/api/admin/me")).status).toBe(401);
       expect(mocks.employee).not.toHaveBeenCalled();
     });

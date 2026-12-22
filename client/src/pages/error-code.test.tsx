@@ -60,6 +60,12 @@ function mount(page: ReactElement) {
   );
 }
 
+async function clickWhenEnabled(testId: string) {
+  const button = await screen.findByTestId(testId) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+}
+
 function seedScheduleFixtures() {
   const start = "2026-11-01";
   const end = "2026-11-30";
@@ -118,7 +124,7 @@ describe("5xx error codes in existing error messages", () => {
   ])("availability %s keeps the save failure and displays its request id", async (button, path, requestId) => {
     const fetchMock = stubApi(path, requestId);
     mount(<AvailabilityPage />);
-    fireEvent.click(await screen.findByTestId(button));
+    await clickWhenEnabled(button);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(path, expect.objectContaining({ method: "POST" })));
     expect(await screen.findByText(`儲存失敗（錯誤代碼：${requestId}）`)).not.toBeNull();
   });
@@ -192,7 +198,7 @@ describe("existing error behavior", () => {
     stubApi("/api/system-config/monthly_holidays", "not-a-5xx-code", 409);
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     mount(<AvailabilityPage />);
-    fireEvent.click(await screen.findByTestId("button-save-holidays"));
+    await clickWhenEnabled("button-save-holidays");
     expect(await screen.findByText("休館日已被其他人更新，已重新載入，請再操作一次")).not.toBeNull();
     expect(screen.queryByText(/錯誤代碼：not-a-5xx-code/)).toBeNull();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/system-config/monthly_holidays"] });
