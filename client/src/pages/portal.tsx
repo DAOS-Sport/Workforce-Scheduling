@@ -25,7 +25,7 @@ import { LEAVE_TYPES, OFF_DUTY_ROLES } from "@shared/leave";
 import { LocationPermissionHelp } from "@/components/portal/location-permission-help";
 import { detectPlatform, isInLine } from "@/lib/location-help";
 import { LineLoginRecovery } from "@/components/portal/line-login-recovery";
-import { LOGIN_TIMEOUT_MS, urlWithoutAuthParams } from "@/lib/line-auth";
+import { LOGIN_TIMEOUT_MS, isLiffUa, urlWithoutAuthParams } from "@/lib/line-auth";
 
 interface PortalEmployee {
   id: number;
@@ -584,7 +584,8 @@ function SideMenuDrawer({
 
 /** apiRequest 的錯誤是「狀態碼: 回應內容」；只有 JSON 裡的 message 給使用者看。 */
 function loginErrorReason(error: string): string {
-  try {
+  // 5xx 的 message 是系統內部錯誤，不給使用者看。
+  if (!error.startsWith("5")) try {
     const { message } = JSON.parse(error.substring(error.indexOf("{")));
     if (typeof message === "string" && message) return message;
   } catch {}
@@ -786,7 +787,12 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
             {loginError && (
               <div className="mb-4 rounded-lg border border-orange-200 bg-orange-50 p-3 text-left">
                 <p className="break-words text-sm text-orange-800" role="alert" data-testid="text-login-error">{loginError}</p>
-                {showRecovery && <div className="mt-3"><LineLoginRecovery /></div>}
+                {showRecovery && (
+                  <div className="mt-3">
+                    {/* LIFF 外「重新登入」只會重新載入，下面的 LINE 登入按鈕才有用。 */}
+                    <LineLoginRecovery showRestart={isLiffUa(navigator.userAgent ?? "")} />
+                  </div>
+                )}
               </div>
             )}
 

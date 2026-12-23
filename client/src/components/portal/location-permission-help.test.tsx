@@ -16,6 +16,9 @@ const liffMock = vi.hoisted(() => ({
   init: vi.fn(),
   isInClient: vi.fn(),
   openWindow: vi.fn(),
+  getOS: vi.fn(),
+  // 真實 SDK 的 liff.ready 只有 init 成功才會完成。
+  ready: new Promise<void>(() => {}),
 }));
 
 vi.mock("@line/liff", () => ({ default: liffMock }));
@@ -35,6 +38,7 @@ beforeEach(() => {
   liffMock.init.mockReset().mockResolvedValue(undefined);
   liffMock.isInClient.mockReset().mockReturnValue(false);
   liffMock.openWindow.mockReset();
+  liffMock.getOS.mockReset().mockReturnValue("android");
 });
 
 afterEach(() => {
@@ -65,6 +69,7 @@ describe("LocationPermissionHelp", () => {
   it("LIFF 內（isInClient）：用 liff.openWindow external，網址不帶 openExternalBrowser", async () => {
     const loc = stubLocation();
     liffMock.id = "1234-abcd";
+    liffMock.getOS.mockReturnValue("ios");
     liffMock.isInClient.mockReturnValue(true);
     render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
 
@@ -114,6 +119,7 @@ describe("LocationPermissionHelp", () => {
   it("iPhone LIFF 尚未 init：直接 openWindow，不必等 init", async () => {
     stubLocation();
     vi.stubEnv("VITE_LIFF_ID", "1234-abcd");
+    liffMock.getOS.mockReturnValue("ios");
     liffMock.isInClient.mockReturnValue(true);
     render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
 
@@ -145,6 +151,7 @@ describe("LocationPermissionHelp", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(document, "visibilityState", "get").mockReturnValue(state as DocumentVisibilityState);
     stubLocation();
+    liffMock.getOS.mockReturnValue("ios");
     liffMock.isInClient.mockReturnValue(true);
     render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
 

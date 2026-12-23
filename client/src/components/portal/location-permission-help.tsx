@@ -4,10 +4,9 @@ import {
   detectPlatform,
   isInLine,
   portalUrl,
-  externalPortalUrl,
   type Platform,
 } from "@/lib/location-help";
-import { LOGIN_TIMEOUT_MS, ifStillVisible, withTimeout } from "@/lib/line-auth";
+import { openPortalInExternalBrowser } from "@/lib/line-auth";
 
 interface Guide {
   title: string;
@@ -70,35 +69,6 @@ function currentUa(): string {
 
 function currentOrigin(): string {
   return typeof window === "undefined" ? "" : window.location.origin;
-}
-
-/**
- * LIFF 頁面裡 openExternalBrowser=1 無效，要用 liff.openWindow({ external: true })；
- * LINE 一般內建瀏覽器則靠 openExternalBrowser=1。
- * LIFF 裡打不開時不跳頁（跳了也只是重新載入），改呼叫 onFailed。
- */
-async function openInExternalBrowser(origin: string, platform: Platform, onFailed: () => void) {
-  let inClient = false;
-  try {
-    const liff = (await withTimeout(import("@line/liff"), 3000)).default;
-    inClient = liff.isInClient();
-    if (inClient) {
-      const liffId = import.meta.env.VITE_LIFF_ID;
-      // Android 的 openWindow 沒 init 過會丟錯，iOS 不用。init 失敗也照樣試一次。
-      if (platform !== "ios" && !liff.id && liffId) {
-        await withTimeout(liff.init({ liffId }), LOGIN_TIMEOUT_MS).catch(() => {});
-      }
-      liff.openWindow({ url: portalUrl(origin), external: true });
-      ifStillVisible(onFailed);
-      return;
-    }
-  } catch {
-    if (inClient) {
-      onFailed();
-      return;
-    }
-  }
-  window.location.href = externalPortalUrl(origin);
 }
 
 export function CopyPortalUrlButton({ url }: { url: string }) {
@@ -180,7 +150,7 @@ export function LocationPermissionHelp({
           <button
             type="button"
             className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-juns-teal text-sm font-medium text-white transition-all active:scale-[0.98]"
-            onClick={() => void openInExternalBrowser(origin, platform, () => setOpenFailed(true))}
+            onClick={() => void openPortalInExternalBrowser(origin, true, () => setOpenFailed(true))}
             data-testid="button-open-external-browser"
           >
             <ExternalLink className="h-4 w-4" />
@@ -188,7 +158,7 @@ export function LocationPermissionHelp({
           </button>
           <p className="mt-2 text-center text-[11px] text-slate-500">開啟後用 LINE 登入即可打卡</p>
           {openFailed && (
-            <p className="mt-2 text-center text-xs text-orange-800" role="alert">
+            <p className="mt-2 rounded bg-orange-50 p-2 text-center text-xs text-orange-800" role="alert">
               這支手機沒辦法直接打開，請複製網址，貼到 Chrome／Safari 開啟
             </p>
           )}

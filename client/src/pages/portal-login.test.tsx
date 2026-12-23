@@ -6,7 +6,7 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 import { QueryClientProvider } from "@tanstack/react-query";
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { queryClient } from "@/lib/queryClient";
-import { UA_IPHONE_LINE, UA_DESKTOP_CHROME } from "@/lib/__fixtures__/user-agents";
+import { UA_IPHONE_LINE, UA_IPHONE_LIFF, UA_DESKTOP_CHROME } from "@/lib/__fixtures__/user-agents";
 import PortalPage from "./portal";
 
 const { liffMock, reloadMock } = vi.hoisted(() => ({
@@ -116,7 +116,7 @@ describe("D 員工入口登入失敗", () => {
   it("LINE 內自動登入失敗 → 原因常駐，重新登入清掉失效登入後重新載入", async () => {
     liffMock.isInClient.mockReturnValue(true);
     liffMock.getProfile.mockRejectedValue(new Error("The access token expired"));
-    mount(UA_IPHONE_LINE);
+    mount(UA_IPHONE_LIFF);
 
     expect((await screen.findByTestId("text-login-error")).textContent).toContain("LINE");
     expect(screen.getByTestId("button-open-portal-browser")).toBeTruthy();
@@ -145,13 +145,26 @@ describe("D 員工入口登入失敗", () => {
   it.each([
     ["授權網址帶 error", "/portal/callback?error=access_denied&state=s"],
     ["授權碼換身分失敗", "/portal/callback?code=abc&state=s"],
-  ])("LINE 內%s → 顯示重新登入與改用手機瀏覽器", async (_name, url) => {
+  ])("LIFF 內%s → 顯示重新登入與改用手機瀏覽器", async (_name, url) => {
+    vi.mocked(fetch).mockImplementation((async (u: string) =>
+      String(u).includes("line-callback") ? reply(401, { message: "LINE 驗證失敗" }) : reply(200, [])) as any);
+    mount(UA_IPHONE_LIFF, url);
+
+    expect(await screen.findByTestId("button-restart-login")).toBeTruthy();
+    expect(screen.getByTestId("button-open-portal-browser")).toBeTruthy();
+  });
+
+  it.each([
+    ["授權網址帶 error", "/portal/callback?error=access_denied&state=s"],
+    ["授權碼換身分失敗", "/portal/callback?code=abc&state=s"],
+  ])("LINE 一般瀏覽器%s → 只有改用手機瀏覽器，沒有「重新登入」", async (_name, url) => {
     vi.mocked(fetch).mockImplementation((async (u: string) =>
       String(u).includes("line-callback") ? reply(401, { message: "LINE 驗證失敗" }) : reply(200, [])) as any);
     mount(UA_IPHONE_LINE, url);
 
-    expect(await screen.findByTestId("button-restart-login")).toBeTruthy();
-    expect(screen.getByTestId("button-open-portal-browser")).toBeTruthy();
+    expect(await screen.findByTestId("button-open-portal-browser")).toBeTruthy();
+    expect(screen.queryByTestId("button-restart-login")).toBeNull();
+    expect(screen.getByTestId("button-line-login").textContent).toContain("重新授權");
   });
 
   it.each([
@@ -170,6 +183,7 @@ describe("D 員工入口登入失敗", () => {
   const failures: [string, () => Promise<unknown>, string][] = [
     ["JSON 帶 message", async () => reply(403, { message: "此帳號已停用" }), "此帳號已停用"],
     ["502 HTML", async () => ({ ...reply(502, ""), text: async () => "<html>Bad Gateway</html>" }), generic],
+    ["500 帶 JSON message", async () => reply(500, { message: "relation does not exist" }), generic],
     ["網路中斷", async () => { throw new TypeError("Failed to fetch"); }, generic],
   ];
 
@@ -195,7 +209,7 @@ describe("D 員工入口登入失敗", () => {
   it("LINE 內自動登入一直不回應 → 停止轉圈並提供重新登入", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     liffMock.init.mockReturnValue(new Promise(() => {}));
-    mount(UA_IPHONE_LINE);
+    mount(UA_IPHONE_LIFF);
     await act(() => vi.advanceTimersByTimeAsync(15_000));
 
     expect(screen.getByTestId("text-login-error").textContent).toContain("等太久");
