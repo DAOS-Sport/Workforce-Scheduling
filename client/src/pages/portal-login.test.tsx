@@ -142,6 +142,56 @@ describe("D 員工入口登入失敗", () => {
     expect(window.location.search).not.toMatch(/code=|liffClientId=/);
   });
 
+  it.each([
+    ["授權網址帶 error", "/portal/callback?error=access_denied&state=s"],
+    ["授權碼換身分失敗", "/portal/callback?code=abc&state=s"],
+  ])("LINE 內%s → 顯示重新登入與改用手機瀏覽器", async (_name, url) => {
+    vi.mocked(fetch).mockImplementation((async (u: string) =>
+      String(u).includes("line-callback") ? reply(401, { message: "LINE 驗證失敗" }) : reply(200, [])) as any);
+    mount(UA_IPHONE_LINE, url);
+
+    expect(await screen.findByTestId("button-restart-login")).toBeTruthy();
+    expect(screen.getByTestId("button-open-portal-browser")).toBeTruthy();
+  });
+
+  it.each([
+    ["授權網址帶 error", "/portal/callback?error=access_denied&state=s"],
+    ["授權碼換身分失敗", "/portal/callback?code=abc&state=s"],
+  ])("外部瀏覽器%s → 不多顯示補救按鈕", async (_name, url) => {
+    vi.mocked(fetch).mockImplementation((async (u: string) =>
+      String(u).includes("line-callback") ? reply(401, { message: "LINE 驗證失敗" }) : reply(200, [])) as any);
+    mount(UA_DESKTOP_CHROME, url);
+
+    await screen.findByTestId("text-login-error");
+    expect(screen.queryByTestId("button-restart-login")).toBeNull();
+  });
+
+  const generic = "連線或系統暫時有問題，請稍後再試。";
+  const failures: [string, () => Promise<unknown>, string][] = [
+    ["JSON 帶 message", async () => reply(403, { message: "此帳號已停用" }), "此帳號已停用"],
+    ["502 HTML", async () => ({ ...reply(502, ""), text: async () => "<html>Bad Gateway</html>" }), generic],
+    ["網路中斷", async () => { throw new TypeError("Failed to fetch"); }, generic],
+  ];
+
+  it.each(failures)("line-callback %s → 只顯示可讀原因", async (_name, respond, reason) => {
+    vi.mocked(fetch).mockImplementation((async (u: string) =>
+      String(u).includes("line-callback") ? respond() : reply(200, [])) as any);
+    mount(UA_DESKTOP_CHROME, "/portal/callback?code=abc&state=s");
+
+    expect((await screen.findByTestId("text-login-error")).textContent).toBe(`LINE 登入失敗：${reason}`);
+  });
+
+  it.each(failures)("verify %s → 只顯示可讀原因", async (_name, respond, reason) => {
+    liffMock.isInClient.mockReturnValue(true);
+    liffMock.getProfile.mockResolvedValue({ userId: "U-test", displayName: "測試員工" });
+    vi.mocked(fetch).mockImplementation((async (u: string) =>
+      String(u).includes("/api/portal/verify") ? respond() : reply(200, [])) as any);
+    mount(UA_IPHONE_LINE);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(`驗證失敗：${reason}`);
+  });
+
   it("LINE 內自動登入一直不回應 → 停止轉圈並提供重新登入", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     liffMock.init.mockReturnValue(new Promise(() => {}));

@@ -582,12 +582,21 @@ function SideMenuDrawer({
   );
 }
 
+/** apiRequest 的錯誤是「狀態碼: 回應內容」；只有 JSON 裡的 message 給使用者看。 */
+function loginErrorReason(error: string): string {
+  try {
+    const { message } = JSON.parse(error.substring(error.indexOf("{")));
+    if (typeof message === "string" && message) return message;
+  } catch {}
+  return "連線或系統暫時有問題，請稍後再試。";
+}
+
 function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }) {
   const [checking, setChecking] = useState(false);
   const [notBoundInfo, setNotBoundInfo] = useState<{ lineUserId: string; displayName: string } | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
-  // LINE 內自動登入失敗時才顯示「重新登入／改用手機瀏覽器」。
-  const [autoLoginFailed, setAutoLoginFailed] = useState(false);
+  // LINE 登入失敗時才顯示「重新登入／改用手機瀏覽器」。
+  const [showRecovery, setShowRecovery] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -596,6 +605,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
 
     if (authError) {
       window.history.replaceState({}, "", "/portal");
+      setShowRecovery(isInLine(navigator.userAgent ?? ""));
       setLoginError(authError.toLowerCase() === "access_denied"
         ? "剛才沒有同意授權，要同意授權才能登入打卡。請按「重新授權 LINE 登入」並按同意。"
         : "LINE 登入沒有完成，請重新授權。");
@@ -609,7 +619,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
 
   function failAutoLogin(reason: string) {
     setChecking(false);
-    setAutoLoginFailed(true);
+    setShowRecovery(true);
     setLoginError(reason);
   }
 
@@ -638,7 +648,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
       }
       const profile = await liffInstance.getProfile();
       window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
-      setAutoLoginFailed(false);
+      setShowRecovery(false);
       setLoginError(null);
       await verifyLineId(profile.userId);
     } catch {
@@ -674,9 +684,8 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
         setNotBoundInfo({ lineUserId: "", displayName: "" });
         return;
       }
-      let reason = msg;
-      try { reason = JSON.parse(msg.substring(jsonStart)).message || msg; } catch {}
-      setLoginError(`LINE 登入失敗：${reason || "驗證失敗"}`);
+      setShowRecovery(isInLine(navigator.userAgent ?? ""));
+      setLoginError(`LINE 登入失敗：${loginErrorReason(msg)}`);
     } finally {
       setChecking(false);
     }
@@ -693,7 +702,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
         setNotBoundInfo({ lineUserId: lineId, displayName: "" });
         return;
       }
-      failAutoLogin(`驗證失敗：${err.message || "找不到此 LINE 帳號對應的員工資料"}`);
+      failAutoLogin(`驗證失敗：${loginErrorReason(err.message || "")}`);
     } finally {
       setChecking(false);
     }
@@ -777,7 +786,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
             {loginError && (
               <div className="mb-4 rounded-lg border border-orange-200 bg-orange-50 p-3 text-left">
                 <p className="break-words text-sm text-orange-800" role="alert" data-testid="text-login-error">{loginError}</p>
-                {autoLoginFailed && <div className="mt-3"><LineLoginRecovery /></div>}
+                {showRecovery && <div className="mt-3"><LineLoginRecovery /></div>}
               </div>
             )}
 

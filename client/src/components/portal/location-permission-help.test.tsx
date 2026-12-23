@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { LocationPermissionHelp } from "./location-permission-help";
 import {
@@ -38,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
   vi.unstubAllGlobals();
@@ -72,15 +73,37 @@ describe("LocationPermissionHelp", () => {
     expect(loc.href).toBe(`${ORIGIN}/portal`);
   });
 
-  it("LIFF 尚未 init：不呼叫 init，直接 openWindow", async () => {
-    stubLocation();
+  it("Android LIFF 尚未 init：先 init，openWindow 才不會丟錯", async () => {
+    const loc = stubLocation();
     vi.stubEnv("VITE_LIFF_ID", "1234-abcd");
     liffMock.isInClient.mockReturnValue(true);
-    render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
+    // 真實 SDK：Android 走原生橋接，沒 init 過的 openWindow 會同步丟 INVALID_CONFIG。
+    let inited = false;
+    liffMock.init.mockImplementation(async () => { inited = true; });
+    liffMock.openWindow.mockImplementation(() => { if (!inited) throw new Error("INVALID_CONFIG"); });
+    render(<LocationPermissionHelp ua={UA_ANDROID_LINE} origin={ORIGIN} />);
 
     fireEvent.click(screen.getByTestId("button-open-external-browser"));
     await waitFor(() => expect(liffMock.openWindow).toHaveBeenCalledTimes(1));
-    expect(liffMock.init).not.toHaveBeenCalled();
+    expect(liffMock.init).toHaveBeenCalledWith({ liffId: "1234-abcd" });
+    expect(loc.href).toBe(`${ORIGIN}/portal`);
+  });
+
+  it.each([
+    ["丟錯", () => liffMock.init.mockRejectedValue(new Error("init failed"))],
+    ["一直不回應", () => liffMock.init.mockReturnValue(new Promise(() => {}))],
+  ])("liff.init %s：退回 openExternalBrowser=1", async (_name, arrange) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const loc = stubLocation();
+    vi.stubEnv("VITE_LIFF_ID", "1234-abcd");
+    liffMock.isInClient.mockReturnValue(true);
+    arrange();
+    render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
+
+    fireEvent.click(screen.getByTestId("button-open-external-browser"));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(loc.href).toBe(`${ORIGIN}/portal?openExternalBrowser=1`);
+    expect(liffMock.openWindow).not.toHaveBeenCalled();
   });
 
   it("openWindow 丟錯：退回 openExternalBrowser=1", async () => {
