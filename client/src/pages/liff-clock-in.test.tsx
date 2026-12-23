@@ -27,6 +27,7 @@ vi.mock("@line/liff", () => ({
       pictureUrl: undefined,
     }),
     login: vi.fn(),
+    isInClient: vi.fn().mockReturnValue(false),
   },
 }));
 
@@ -94,6 +95,7 @@ function setGeoError(code: number) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("VITE_LIFF_ID", "test-liff");
   setGeoSuccess(); // 預設定位成功
   vi.stubGlobal("fetch", vi.fn());
 });

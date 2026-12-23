@@ -27,6 +27,12 @@ describe("detectPlatform / isInLine", () => {
     expect(detectPlatform("Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X)")).toBe("ios");
   });
 
+  it("iPadOS 桌面版 UA（Macintosh＋多點觸控）算 ios，真正的 Mac 不算", () => {
+    const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15";
+    expect(detectPlatform(ua, 5)).toBe("ios");
+    expect(detectPlatform(ua, 0)).toBe("other");
+  });
+
   it("空字串視為 other、不在 LINE", () => {
     expect(detectPlatform("")).toBe("other");
     expect(isInLine("")).toBe(false);

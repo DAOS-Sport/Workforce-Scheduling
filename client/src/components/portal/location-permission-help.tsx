@@ -7,6 +7,7 @@ import {
   externalPortalUrl,
   type Platform,
 } from "@/lib/location-help";
+import { withTimeout } from "@/lib/line-auth";
 
 interface Guide {
   title: string;
@@ -75,11 +76,12 @@ function currentOrigin(): string {
  * LIFF 頁面裡 openExternalBrowser=1 無效，要用 liff.openWindow({ external: true })；
  * LINE 一般內建瀏覽器則靠 openExternalBrowser=1。任何例外都退回後者。
  */
-async function openInExternalBrowser(origin: string) {
+export async function openInExternalBrowser(origin: string) {
   try {
     const liff = (await import("@line/liff")).default;
     const liffId = import.meta.env.VITE_LIFF_ID;
-    if (!liff.id && liffId) await liff.init({ liffId });
+    // init 沒回應時不能讓按鈕跟著卡住。
+    if (!liff.id && liffId) await withTimeout(liff.init({ liffId }), 3000);
     if (liff.isInClient()) {
       liff.openWindow({ url: portalUrl(origin), external: true });
       return;

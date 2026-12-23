@@ -1,7 +1,12 @@
 export type Platform = "ios" | "android" | "other";
 
-export function detectPlatform(ua: string): Platform {
+export function detectPlatform(
+  ua: string,
+  touchPoints: number = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0,
+): Platform {
   if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
+  // iPadOS 的 Safari 預設用桌面版 UA，只能靠多點觸控和真正的 Mac 區分。
+  if (/Macintosh/i.test(ua) && touchPoints > 1) return "ios";
   if (/Android/i.test(ua)) return "android";
   return "other";
 }

@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+
+/** 員工入口的 LINE 登入失敗與重新授權。 */
+
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
+import { queryClient } from "@/lib/queryClient";
+import { UA_IPHONE_LINE, UA_DESKTOP_CHROME } from "@/lib/__fixtures__/user-agents";
+import PortalPage from "./portal";
+
+const { liffMock, reloadMock } = vi.hoisted(() => ({
+  liffMock: {
+    init: vi.fn(),
+    isLoggedIn: vi.fn(),
+    isInClient: vi.fn(),
+    getProfile: vi.fn(),
+    login: vi.fn(),
+    logout: vi.fn(),
+    openWindow: vi.fn(),
+  },
+  reloadMock: vi.fn(),
+}));
+
+vi.mock("@line/liff", () => ({ default: liffMock }));
+vi.mock("@/lib/reload", () => ({ reloadTo: reloadMock }));
+
+const reply = (status: number, body: unknown) => ({
+  ok: status < 400,
+  status,
+  statusText: "",
+  json: () => Promise.resolve(body),
+  text: () => Promise.resolve(JSON.stringify(body)),
+});
+
+const realLocation = window.location;
+let visited: string[] = [];
+
+/** 攔下整頁跳轉（授權網址）。 */
+function captureNavigation() {
+  visited = [];
+  const fake = {
+    origin: realLocation.origin,
+    get pathname() { return realLocation.pathname; },
+    get search() { return realLocation.search; },
+    set href(v: string) { visited.push(v); },
+    get href() { return realLocation.href; },
+  };
+  vi.stubGlobal("window", new Proxy(window, { get: (t, k) => (k === "location" ? fake : Reflect.get(t, k)) }));
+}
+
+function mount(ua: string, url = "/portal") {
+  Object.defineProperty(navigator, "userAgent", { configurable: true, value: ua });
+  window.history.replaceState({}, "", url);
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <PortalPage />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  vi.stubEnv("VITE_LIFF_ID", "test-liff");
+  vi.stubEnv("VITE_LINE_CHANNEL_ID", "test-channel");
+  liffMock.init.mockResolvedValue(undefined);
+  liffMock.isLoggedIn.mockReturnValue(true);
+  liffMock.isInClient.mockReturnValue(false);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(200, [])));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  window.history.replaceState({}, "", "/");
+});
+
+describe("D 員工入口登入失敗", () => {
+  it("一般登入的授權網址不帶 prompt", async () => {
+    mount(UA_DESKTOP_CHROME);
+    const button = await screen.findByTestId("button-line-login");
+    expect(button.textContent).toContain("LINE 登入");
+    expect(screen.queryByTestId("text-login-error")).toBeNull();
+    captureNavigation();
+    fireEvent.click(button);
+
+    expect(visited[0]).toContain("https://access.line.me/oauth2/v2.1/authorize");
+    expect(visited[0]).not.toContain("prompt=");
+  });
+
+  it("access_denied：清掉參數、原因常駐、重新授權帶 prompt=consent", async () => {
+    mount(UA_IPHONE_LINE, "/portal/callback?error=access_denied&error_description=denied&state=s");
+
+    expect((await screen.findByTestId("text-login-error")).textContent).toContain("剛才沒有同意授權");
+    expect(window.location.pathname + window.location.search).toBe("/portal");
+    expect(liffMock.init).not.toHaveBeenCalled();
+    const button = screen.getByTestId("button-line-login");
+    expect(button.textContent).toContain("重新授權");
+    captureNavigation();
+    fireEvent.click(button);
+
+    expect(visited[0]).toContain("&prompt=consent");
+  });
+
+  it("授權碼換身分失敗 → 原因留在畫面上", async () => {
+    vi.mocked(fetch).mockImplementation((async (url: string) =>
+      String(url).includes("line-callback") ? reply(401, { message: "LINE 驗證失敗" }) : reply(200, [])) as any);
+    mount(UA_DESKTOP_CHROME, "/portal/callback?code=abc&state=s");
+
+    expect((await screen.findByTestId("text-login-error")).textContent).toContain("LINE 驗證失敗");
+    expect(screen.getByTestId("button-line-login").textContent).toContain("重新授權");
+  });
+
+  it("LINE 內自動登入失敗 → 原因常駐，重新登入清掉失效登入後重新載入", async () => {
+    liffMock.isInClient.mockReturnValue(true);
+    liffMock.getProfile.mockRejectedValue(new Error("The access token expired"));
+    mount(UA_IPHONE_LINE);
+
+    expect((await screen.findByTestId("text-login-error")).textContent).toContain("LINE");
+    expect(screen.getByTestId("button-open-portal-browser")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("button-restart-login"));
+
+    await waitFor(() => expect(reloadMock).toHaveBeenCalledWith("/portal"));
+    expect(liffMock.logout).toHaveBeenCalled();
+  });
+
+  it("LINE 內自動登入一直不回應 → 停止轉圈並提供重新登入", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    liffMock.init.mockReturnValue(new Promise(() => {}));
+    mount(UA_IPHONE_LINE);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+    expect(screen.getByTestId("text-login-error").textContent).toContain("等太久");
+    expect(screen.getByTestId("button-restart-login")).toBeTruthy();
+    expect(screen.getByTestId("button-line-login")).toBeTruthy();
+  });
+});
