@@ -25,7 +25,7 @@ import { LEAVE_TYPES, OFF_DUTY_ROLES } from "@shared/leave";
 import { LocationPermissionHelp } from "@/components/portal/location-permission-help";
 import { detectPlatform, isInLine } from "@/lib/location-help";
 import { LineLoginRecovery } from "@/components/portal/line-login-recovery";
-import { LOGIN_TIMEOUT_MS } from "@/lib/line-auth";
+import { LOGIN_TIMEOUT_MS, urlWithoutAuthParams } from "@/lib/line-auth";
 
 interface PortalEmployee {
   id: number;
@@ -599,7 +599,8 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
       setLoginError(authError.toLowerCase() === "access_denied"
         ? "剛才沒有同意授權，要同意授權才能登入打卡。請按「重新授權 LINE 登入」並按同意。"
         : "LINE 登入沒有完成，請重新授權。");
-    } else if (code) {
+    } else if (code && !params.has("liffClientId")) {
+      // 帶 liffClientId 的是 LIFF 自己的授權碼，要留給 liff.init() 交換。
       handleLineCallback(code);
     } else {
       tryLiffAutoLogin();
@@ -625,8 +626,9 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
       setChecking(true);
       const liffModule = await import("@line/liff");
       const liffInstance = liffModule.default;
+      const fromLiffLogin = new URLSearchParams(window.location.search).has("liffClientId");
       await liffInstance.init({ liffId });
-      if (!liffInstance.isInClient()) {
+      if (!liffInstance.isInClient() && !(fromLiffLogin && liffInstance.isLoggedIn())) {
         setChecking(false);
         return;
       }
@@ -635,6 +637,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
         return;
       }
       const profile = await liffInstance.getProfile();
+      window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
       setAutoLoginFailed(false);
       setLoginError(null);
       await verifyLineId(profile.userId);

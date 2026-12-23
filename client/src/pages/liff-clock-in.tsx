@@ -111,6 +111,8 @@ export default function LiffClockInPage() {
 
       const userProfile = await liffInstance.getProfile();
       clearTimeout(slowTimer);
+      // 授權碼用過就清掉，免得分頁日後重載時被當成剛授權回來而不再自動登入。
+      window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
       setProfile({
         userId: userProfile.userId,
         displayName: userProfile.displayName,

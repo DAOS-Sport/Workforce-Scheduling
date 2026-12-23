@@ -7,7 +7,6 @@ import {
   externalPortalUrl,
   type Platform,
 } from "@/lib/location-help";
-import { withTimeout } from "@/lib/line-auth";
 
 interface Guide {
   title: string;
@@ -79,9 +78,7 @@ function currentOrigin(): string {
 export async function openInExternalBrowser(origin: string) {
   try {
     const liff = (await import("@line/liff")).default;
-    const liffId = import.meta.env.VITE_LIFF_ID;
-    // init 沒回應時不能讓按鈕跟著卡住。
-    if (!liff.id && liffId) await withTimeout(liff.init({ liffId }), 3000);
+    // 不先 init：LIFF 瀏覽器裡沒登入時，init 會直接跳到授權頁。isInClient 可在 init 前使用。
     if (liff.isInClient()) {
       liff.openWindow({ url: portalUrl(origin), external: true });
       return;

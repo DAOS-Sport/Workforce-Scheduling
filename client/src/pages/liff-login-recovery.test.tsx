@@ -68,6 +68,14 @@ describe("A 重新登入真的從頭走一次", () => {
     expect(liffMock.login).not.toHaveBeenCalled();
   });
 
+  it("登入成功後清掉網址上的授權碼，之後過期重載才會自動重新登入", async () => {
+    window.history.replaceState({}, "", "/liff/clock-in?code=ok&state=s&liffClientId=123&keep=1");
+    render(<LiffClockInPage />);
+
+    await screen.findByTestId("button-clock-in");
+    expect(window.location.search).toBe("?keep=1");
+  });
+
   it("LINE 內建 LIFF 瀏覽器裡沒登入時不呼叫 login()，顯示說明", async () => {
     liffMock.isInClient.mockReturnValue(true);
     liffMock.isLoggedIn.mockReturnValue(false);
@@ -91,6 +99,18 @@ describe("B 拒絕授權", () => {
     expect(liffMock.init).not.toHaveBeenCalled();
     expect(liffMock.login).not.toHaveBeenCalled();
     noClockButton();
+  });
+
+  it("LIFF 瀏覽器內拒絕後改用手機瀏覽器 → 不呼叫 init，直接外開員工入口", async () => {
+    window.history.replaceState({}, "", DENIED_URL);
+    liffMock.isInClient.mockReturnValue(true);
+    render(<LiffClockInPage />);
+    fireEvent.click(await screen.findByTestId("button-open-portal-browser"));
+
+    await waitFor(() =>
+      expect(liffMock.openWindow).toHaveBeenCalledWith({ url: `${window.location.origin}/portal`, external: true }),
+    );
+    expect(liffMock.init).not.toHaveBeenCalled();
   });
 
   it("第一次拒絕、第二次同意後能打卡", async () => {

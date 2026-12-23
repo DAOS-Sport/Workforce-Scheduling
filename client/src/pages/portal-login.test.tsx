@@ -126,6 +126,22 @@ describe("D 員工入口登入失敗", () => {
     expect(liffMock.logout).toHaveBeenCalled();
   });
 
+  it.each([
+    ["LINE 內", true, UA_IPHONE_LINE],
+    ["手機瀏覽器", false, UA_DESKTOP_CHROME],
+  ])("%s：LIFF 授權回來（帶 liffClientId）由 init 交換，不送 line-callback", async (_name, inClient, ua) => {
+    liffMock.isInClient.mockReturnValue(inClient);
+    liffMock.getProfile.mockResolvedValue({ userId: "U-test", displayName: "測試員工" });
+    vi.mocked(fetch).mockImplementation((async (url: string) =>
+      String(url).includes("/api/portal/verify") ? reply(401, { message: "測試用回覆" }) : reply(200, [])) as any);
+    mount(ua, "/portal?liff.hback=2&code=abc&liffClientId=123&state=s");
+
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).toContain("/api/portal/verify"));
+    expect(liffMock.init).toHaveBeenCalledWith({ liffId: "test-liff" });
+    expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).not.toContain("/api/portal/line-callback");
+    expect(window.location.search).not.toMatch(/code=|liffClientId=/);
+  });
+
   it("LINE 內自動登入一直不回應 → 停止轉圈並提供重新登入", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     liffMock.init.mockReturnValue(new Promise(() => {}));
