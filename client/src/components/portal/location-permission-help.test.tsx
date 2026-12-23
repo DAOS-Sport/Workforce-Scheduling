@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { LocationPermissionHelp } from "./location-permission-help";
 import {
@@ -16,6 +16,9 @@ const liffMock = vi.hoisted(() => ({
   init: vi.fn(),
   isInClient: vi.fn(),
   openWindow: vi.fn(),
+  getOS: vi.fn(),
+  // 真實 SDK 的 liff.ready 只有 init 成功才會完成。
+  ready: new Promise<void>(() => {}),
 }));
 
 vi.mock("@line/liff", () => ({ default: liffMock }));
@@ -35,9 +38,12 @@ beforeEach(() => {
   liffMock.init.mockReset().mockResolvedValue(undefined);
   liffMock.isInClient.mockReset().mockReturnValue(false);
   liffMock.openWindow.mockReset();
+  liffMock.getOS.mockReset().mockReturnValue("android");
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
   vi.unstubAllGlobals();
@@ -63,6 +69,7 @@ describe("LocationPermissionHelp", () => {
   it("LIFF 內（isInClient）：用 liff.openWindow external，網址不帶 openExternalBrowser", async () => {
     const loc = stubLocation();
     liffMock.id = "1234-abcd";
+    liffMock.getOS.mockReturnValue("ios");
     liffMock.isInClient.mockReturnValue(true);
     render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
 
@@ -72,26 +79,85 @@ describe("LocationPermissionHelp", () => {
     expect(loc.href).toBe(`${ORIGIN}/portal`);
   });
 
-  it("LIFF 尚未 init 且有 VITE_LIFF_ID：先 init 再判斷 isInClient", async () => {
-    stubLocation();
+  it("Android LIFF 尚未 init：先 init，openWindow 才不會丟錯", async () => {
+    const loc = stubLocation();
     vi.stubEnv("VITE_LIFF_ID", "1234-abcd");
     liffMock.isInClient.mockReturnValue(true);
-    render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
+    // 真實 SDK：Android 走原生橋接，沒 init 過的 openWindow 會同步丟 INVALID_CONFIG。
+    let inited = false;
+    liffMock.init.mockImplementation(async () => { inited = true; });
+    liffMock.openWindow.mockImplementation(() => { if (!inited) throw new Error("INVALID_CONFIG"); });
+    render(<LocationPermissionHelp ua={UA_ANDROID_LINE} origin={ORIGIN} />);
 
     fireEvent.click(screen.getByTestId("button-open-external-browser"));
     await waitFor(() => expect(liffMock.openWindow).toHaveBeenCalledTimes(1));
     expect(liffMock.init).toHaveBeenCalledWith({ liffId: "1234-abcd" });
+    expect(loc.href).toBe(`${ORIGIN}/portal`);
   });
 
-  it("liff.init 丟錯：退回 openExternalBrowser=1", async () => {
-    const loc = stubLocation();
+  const openExternal = () => fireEvent.click(screen.getByTestId("button-open-external-browser"));
+  const OPEN_FAILED = "這支手機沒辦法直接打開，請複製網址，貼到 Chrome／Safari 開啟";
+
+  function androidLiff() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.stubEnv("VITE_LIFF_ID", "1234-abcd");
-    liffMock.init.mockRejectedValue(new Error("init failed"));
+    liffMock.isInClient.mockReturnValue(true);
+    return stubLocation();
+  }
+
+  it("LIFF 內 init 超過 3 秒：不跳頁，init 完成後照樣外開", async () => {
+    const loc = androidLiff();
+    liffMock.init.mockReturnValue(new Promise((r) => setTimeout(r, 5_000)));
+    render(<LocationPermissionHelp ua={UA_ANDROID_LINE} origin={ORIGIN} />);
+
+    openExternal();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(loc.href).toBe(`${ORIGIN}/portal`);
+    expect(liffMock.openWindow).toHaveBeenCalledWith({ url: `${ORIGIN}/portal`, external: true });
+  });
+
+  it("iPhone LIFF 尚未 init：直接 openWindow，不必等 init", async () => {
+    stubLocation();
+    vi.stubEnv("VITE_LIFF_ID", "1234-abcd");
+    liffMock.getOS.mockReturnValue("ios");
+    liffMock.isInClient.mockReturnValue(true);
     render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
 
-    fireEvent.click(screen.getByTestId("button-open-external-browser"));
-    await waitFor(() => expect(loc.href).toBe(`${ORIGIN}/portal?openExternalBrowser=1`));
-    expect(liffMock.openWindow).not.toHaveBeenCalled();
+    openExternal();
+    await waitFor(() => expect(liffMock.openWindow).toHaveBeenCalledTimes(1));
+    expect(liffMock.init).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["丟錯", () => liffMock.init.mockRejectedValue(new Error("init failed"))],
+    ["一直不回應", () => liffMock.init.mockReturnValue(new Promise(() => {}))],
+  ])("LIFF 內 liff.init %s、openWindow 打不開：留在原畫面提示複製網址", async (_name, arrange) => {
+    const loc = androidLiff();
+    arrange();
+    liffMock.openWindow.mockImplementation(() => { throw new Error("INVALID_CONFIG"); });
+    render(<LocationPermissionHelp ua={UA_ANDROID_LINE} origin={ORIGIN} />);
+
+    openExternal();
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(screen.getByRole("alert").textContent).toBe(OPEN_FAILED);
+    expect(loc.href).toBe(`${ORIGIN}/portal`);
+    expect(screen.getByTestId("button-copy-portal-url")).toBeTruthy();
+  });
+
+  it.each([
+    ["visible", OPEN_FAILED],
+    ["hidden", undefined],
+  ])("openWindow 沒丟錯、1 秒後頁面 %s", async (state, message) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state as DocumentVisibilityState);
+    stubLocation();
+    liffMock.getOS.mockReturnValue("ios");
+    liffMock.isInClient.mockReturnValue(true);
+    render(<LocationPermissionHelp ua={UA_IPHONE_LINE} origin={ORIGIN} />);
+
+    openExternal();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.queryByRole("alert")?.textContent).toBe(message);
   });
 
   it("Android LINE：顯示 Android 步驟與改用瀏覽器按鈕", () => {

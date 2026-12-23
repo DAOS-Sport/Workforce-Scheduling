@@ -22,6 +22,7 @@ let failedResult = false;
 
 beforeEach(() => {
   localStorage.clear();
+  vi.stubEnv("VITE_LIFF_ID", "test-liff");
   vi.setSystemTime(new Date("2026-11-11T13:04:05Z"));
   Object.defineProperty(navigator, "userAgent", { configurable: true, value: UA_IPHONE_LINE });
   Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
@@ -38,7 +39,7 @@ beforeEach(() => {
     text: async () => "",
   })));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 async function start(entry: "liff" | "portal") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => [] } } });

@@ -4,9 +4,9 @@ import {
   detectPlatform,
   isInLine,
   portalUrl,
-  externalPortalUrl,
   type Platform,
 } from "@/lib/location-help";
+import { openPortalInExternalBrowser } from "@/lib/line-auth";
 
 interface Guide {
   title: string;
@@ -71,36 +71,8 @@ function currentOrigin(): string {
   return typeof window === "undefined" ? "" : window.location.origin;
 }
 
-/**
- * LIFF 頁面裡 openExternalBrowser=1 無效，要用 liff.openWindow({ external: true })；
- * LINE 一般內建瀏覽器則靠 openExternalBrowser=1。任何例外都退回後者。
- */
-async function openInExternalBrowser(origin: string) {
-  try {
-    const liff = (await import("@line/liff")).default;
-    const liffId = import.meta.env.VITE_LIFF_ID;
-    if (!liff.id && liffId) await liff.init({ liffId });
-    if (liff.isInClient()) {
-      liff.openWindow({ url: portalUrl(origin), external: true });
-      return;
-    }
-  } catch {
-    // 退回 openExternalBrowser=1
-  }
-  window.location.href = externalPortalUrl(origin);
-}
-
-export function LocationPermissionHelp({
-  ua = currentUa(),
-  origin = currentOrigin(),
-}: {
-  ua?: string;
-  origin?: string;
-}) {
+export function CopyPortalUrlButton({ url }: { url: string }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  const inLine = isInLine(ua);
-  const guide = guideFor(inLine, detectPlatform(ua));
-  const url = portalUrl(origin);
 
   async function copyUrl() {
     try {
@@ -110,6 +82,44 @@ export function LocationPermissionHelp({
       setCopyState("failed");
     }
   }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="mt-2 flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-juns-border bg-white text-xs text-slate-600 transition-all active:scale-[0.98]"
+        onClick={copyUrl}
+        data-testid="button-copy-portal-url"
+      >
+        <Copy className="h-3.5 w-3.5" />
+        複製網址
+      </button>
+      {copyState === "copied" && (
+        <p className="mt-2 text-center text-[11px] text-juns-teal" role="status">
+          已複製
+        </p>
+      )}
+      {copyState === "failed" && (
+        <p className="mt-2 text-center text-[11px] text-orange-600" role="status">
+          無法自動複製，請長按網址手動複製。
+        </p>
+      )}
+    </>
+  );
+}
+
+export function LocationPermissionHelp({
+  ua = currentUa(),
+  origin = currentOrigin(),
+}: {
+  ua?: string;
+  origin?: string;
+}) {
+  const [openFailed, setOpenFailed] = useState(false);
+  const inLine = isInLine(ua);
+  const platform = detectPlatform(ua);
+  const guide = guideFor(inLine, platform);
+  const url = portalUrl(origin);
 
   return (
     <div
@@ -140,13 +150,18 @@ export function LocationPermissionHelp({
           <button
             type="button"
             className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-juns-teal text-sm font-medium text-white transition-all active:scale-[0.98]"
-            onClick={() => void openInExternalBrowser(origin)}
+            onClick={() => void openPortalInExternalBrowser(origin, true, () => setOpenFailed(true))}
             data-testid="button-open-external-browser"
           >
             <ExternalLink className="h-4 w-4" />
             改用 Safari／Chrome 開啟打卡頁
           </button>
           <p className="mt-2 text-center text-[11px] text-slate-500">開啟後用 LINE 登入即可打卡</p>
+          {openFailed && (
+            <p className="mt-2 rounded bg-orange-50 p-2 text-center text-xs text-orange-800" role="alert">
+              這支手機沒辦法直接打開，請複製網址，貼到 Chrome／Safari 開啟
+            </p>
+          )}
 
           <p
             className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-600 select-all"
@@ -154,25 +169,7 @@ export function LocationPermissionHelp({
           >
             {url}
           </p>
-          <button
-            type="button"
-            className="mt-2 flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-juns-border bg-white text-xs text-slate-600 transition-all active:scale-[0.98]"
-            onClick={copyUrl}
-            data-testid="button-copy-portal-url"
-          >
-            <Copy className="h-3.5 w-3.5" />
-            複製網址
-          </button>
-          {copyState === "copied" && (
-            <p className="mt-2 text-center text-[11px] text-juns-teal" role="status">
-              已複製
-            </p>
-          )}
-          {copyState === "failed" && (
-            <p className="mt-2 text-center text-[11px] text-orange-600" role="status">
-              無法自動複製，請長按網址手動複製。
-            </p>
-          )}
+          <CopyPortalUrlButton url={url} />
         </div>
       )}
     </div>

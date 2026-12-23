@@ -3,9 +3,9 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { MapPin, CheckCircle2, AlertTriangle, XCircle, Loader2, Navigation, Camera, ImagePlus, X, Send } from "lucide-react";
 import { LocationPermissionHelp } from "@/components/portal/location-permission-help";
+import { LineLoginRecovery } from "@/components/portal/line-login-recovery";
+import { LOGIN_TIMEOUT_MS, urlWithoutAuthParams } from "@/lib/line-auth";
 import { getClockPosition, GeoFailureActions, reportGeoFailure, type GeoFailureKind } from "./portal";
-
-const LIFF_ID = import.meta.env.VITE_LIFF_ID || "";
 
 interface ClockInResult {
   status: "success" | "warning" | "fail" | "error";
@@ -21,17 +21,40 @@ interface ClockInResult {
 }
 
 const REQUEST_ID_REUSE_MS = 2 * 60 * 1000;
+/** 帶授權碼回來卻沒登入時，每個分頁只自動重試一次的記號。 */
+const AUTH_RETRIED_KEY = "liff_auth_retried";
 
 const newRequestId = (): string =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-type Stage = "init" | "ready" | "locating" | "submitting" | "done" | "error";
+type Stage = "init" | "login" | "ready" | "locating" | "submitting" | "done" | "error";
+
+type LoginIssue = "denied" | "failed" | "slow" | "config";
+
+const LOGIN_ISSUES: Record<LoginIssue, { title: string; body: string }> = {
+  denied: {
+    title: "沒有完成 LINE 授權",
+    body: "剛才沒有同意授權，要同意授權才能打卡。請按「重新授權」，在 LINE 的畫面按同意。",
+  },
+  failed: {
+    title: "LINE 登入失敗",
+    body: "沒有取得您的 LINE 身分，還不能打卡。請按「重新登入」，出現授權畫面時按同意；仍然不行就改用手機瀏覽器打開員工入口。",
+  },
+  slow: {
+    title: "LINE 登入等太久了",
+    body: "網路較慢或 LINE 沒有回應。請按「重新登入」，或改用手機瀏覽器打開員工入口。",
+  },
+  config: {
+    title: "打卡頁設定缺漏",
+    body: "系統沒有設定 LINE 登入資訊。請改用手機瀏覽器打開員工入口打卡，並通知主管。",
+  },
+};
 
 export default function LiffClockInPage() {
   const [stage, setStage] = useState<Stage>("init");
-  const [liff, setLiff] = useState<any>(null);
+  const [loginIssue, setLoginIssue] = useState<LoginIssue>("failed");
   const [profile, setProfile] = useState<{ userId: string; displayName: string; pictureUrl?: string } | null>(null);
   const [result, setResult] = useState<ClockInResult | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
@@ -50,19 +73,55 @@ export default function LiffClockInPage() {
     initLiff();
   }, []);
 
+  function showLoginIssue(issue: LoginIssue) {
+    setLoginIssue(issue);
+    setStage("login");
+  }
+
   async function initLiff() {
+    const params = new URLSearchParams(window.location.search);
+    const authError = params.get("error");
+    if (authError) {
+      // 不自動再送授權，否則按拒絕的人會在 LINE 與打卡頁之間無限來回。
+      window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
+      showLoginIssue(authError.toLowerCase() === "access_denied" ? "denied" : "failed");
+      return;
+    }
+    const liffId = import.meta.env.VITE_LIFF_ID;
+    if (!liffId) {
+      showLoginIssue("config");
+      return;
+    }
+    // 逾時只是先給說明和按鈕；身分晚一點回來仍然照常進入打卡畫面。
+    const slowTimer = setTimeout(() => showLoginIssue("slow"), LOGIN_TIMEOUT_MS);
     try {
       const liffModule = await import("@line/liff");
       const liffInstance = liffModule.default;
-      await liffInstance.init({ liffId: LIFF_ID });
+      await liffInstance.init({ liffId });
 
       if (!liffInstance.isLoggedIn()) {
+        // LIFF 瀏覽器裡不能自己呼叫 login()。帶 code 卻沒登入可能是授權後回到另一個瀏覽器，
+        // 自動再試一次；試過還是這樣就停下來，免得繞圈。
+        const returned = params.has("code");
+        if (liffInstance.isInClient() || (returned && sessionStorage.getItem(AUTH_RETRIED_KEY))) {
+          clearTimeout(slowTimer);
+          showLoginIssue("failed");
+          return;
+        }
+        if (returned) {
+          sessionStorage.setItem(AUTH_RETRIED_KEY, "1");
+          window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
+        }
+        // 跳轉沒有發生時，逾時說明仍會出現。
         liffInstance.login();
         return;
       }
 
       const userProfile = await liffInstance.getProfile();
-      setLiff(liffInstance);
+      clearTimeout(slowTimer);
+      sessionStorage.removeItem(AUTH_RETRIED_KEY);
+      // 授權碼用過就清掉，免得分頁日後重載時被當成剛授權回來而不再自動登入。
+      window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
       setProfile({
         userId: userProfile.userId,
         displayName: userProfile.displayName,
@@ -73,9 +132,9 @@ export default function LiffClockInPage() {
       // 一旦拒絕瀏覽器會永久記住、之後無法再跳出請求。改為只在使用者主動
       // 點「GPS 打卡」按鈕時（handleClockIn）才請求，確保權限視窗出現在明確情境下。
     } catch (err: any) {
+      clearTimeout(slowTimer);
       console.error("LIFF init error:", err);
-      setErrorMsg(err.message || "LIFF 初始化失敗");
-      setStage("error");
+      showLoginIssue("failed");
     }
   }
 
@@ -168,6 +227,17 @@ export default function LiffClockInPage() {
           <Card className="p-8 text-center bg-slate-800/50 border-slate-700">
             <Loader2 className="h-10 w-10 animate-spin mx-auto text-blue-400 mb-4" />
             <p className="text-white/70">正在初始化...</p>
+          </Card>
+        )}
+
+        {stage === "login" && (
+          <Card className="p-6 text-center bg-slate-800/50 border-slate-700" data-testid="card-login-issue">
+            <div className="w-16 h-16 rounded-full bg-orange-500/20 flex items-center justify-center mx-auto mb-4">
+              <AlertTriangle className="h-8 w-8 text-orange-400" />
+            </div>
+            <p className="text-white font-medium mb-2" role="alert">{LOGIN_ISSUES[loginIssue].title}</p>
+            <p className="text-white/70 text-sm mb-6">{LOGIN_ISSUES[loginIssue].body}</p>
+            <LineLoginRecovery restartLabel={loginIssue === "denied" ? "重新授權" : "重新登入"} />
           </Card>
         )}
 

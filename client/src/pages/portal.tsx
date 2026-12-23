@@ -24,6 +24,8 @@ import {
 import { LEAVE_TYPES, OFF_DUTY_ROLES } from "@shared/leave";
 import { LocationPermissionHelp } from "@/components/portal/location-permission-help";
 import { detectPlatform, isInLine } from "@/lib/location-help";
+import { LineLoginRecovery } from "@/components/portal/line-login-recovery";
+import { LOGIN_TIMEOUT_MS, isLiffUa, urlWithoutAuthParams } from "@/lib/line-auth";
 
 interface PortalEmployee {
   id: number;
@@ -580,43 +582,81 @@ function SideMenuDrawer({
   );
 }
 
+/** apiRequest 的錯誤是「狀態碼: 回應內容」；只有 JSON 裡的 message 給使用者看。 */
+function loginErrorReason(error: string): string {
+  // 5xx 的 message 是系統內部錯誤，不給使用者看。
+  if (!error.startsWith("5")) try {
+    const { message } = JSON.parse(error.substring(error.indexOf("{")));
+    if (typeof message === "string" && message) return message;
+  } catch {}
+  return "連線或系統暫時有問題，請稍後再試。";
+}
+
 function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }) {
-  const { toast } = useToast();
   const [checking, setChecking] = useState(false);
   const [notBoundInfo, setNotBoundInfo] = useState<{ lineUserId: string; displayName: string } | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
+  // LINE 登入失敗時才顯示「重新登入／改用手機瀏覽器」。
+  const [showRecovery, setShowRecovery] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
+    const authError = params.get("error");
 
-    if (code) {
+    if (authError) {
+      window.history.replaceState({}, "", "/portal");
+      setShowRecovery(isInLine(navigator.userAgent ?? ""));
+      setLoginError(authError.toLowerCase() === "access_denied"
+        ? "剛才沒有同意授權，要同意授權才能登入打卡。請按「重新授權 LINE 登入」並按同意。"
+        : "LINE 登入沒有完成，請重新授權。");
+    } else if (code && !params.has("liffClientId")) {
+      // 帶 liffClientId 的是 LIFF 自己的授權碼，要留給 liff.init() 交換。
       handleLineCallback(code);
     } else {
       tryLiffAutoLogin();
     }
   }, []);
 
+  function failAutoLogin(reason: string) {
+    setChecking(false);
+    setShowRecovery(true);
+    setLoginError(reason);
+  }
+
   async function tryLiffAutoLogin() {
     const liffId = import.meta.env.VITE_LIFF_ID;
     if (!liffId) return;
+    const inLine = isInLine(navigator.userAgent ?? "");
+    // 一般瀏覽器本來就用下面的 LINE 登入按鈕，SDK 出問題不必打擾。
+    const slowTimer = setTimeout(() => {
+      if (inLine) failAutoLogin("LINE 自動登入等太久了，請重新登入。");
+      else setChecking(false);
+    }, LOGIN_TIMEOUT_MS);
     try {
       setChecking(true);
       const liffModule = await import("@line/liff");
       const liffInstance = liffModule.default;
+      const fromLiffLogin = new URLSearchParams(window.location.search).has("liffClientId");
       await liffInstance.init({ liffId });
-      if (!liffInstance.isInClient()) {
+      if (!liffInstance.isInClient() && !(fromLiffLogin && liffInstance.isLoggedIn())) {
         setChecking(false);
         return;
       }
       if (!liffInstance.isLoggedIn()) {
-        liffInstance.login();
+        failAutoLogin("LINE 自動登入沒有完成，請重新登入。");
         return;
       }
       const profile = await liffInstance.getProfile();
+      window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
+      setShowRecovery(false);
+      setLoginError(null);
       await verifyLineId(profile.userId);
     } catch {
-      setChecking(false);
+      if (inLine) failAutoLogin("沒有取得您的 LINE 身分，請重新登入，出現授權畫面時按同意。");
+      else setChecking(false);
+    } finally {
+      clearTimeout(slowTimer);
     }
   }
 
@@ -645,11 +685,8 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
         setNotBoundInfo({ lineUserId: "", displayName: "" });
         return;
       }
-      toast({
-        title: "LINE 登入失敗",
-        description: msg || "驗證失敗",
-        variant: "destructive",
-      });
+      setShowRecovery(isInLine(navigator.userAgent ?? ""));
+      setLoginError(`LINE 登入失敗：${loginErrorReason(msg)}`);
     } finally {
       setChecking(false);
     }
@@ -666,11 +703,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
         setNotBoundInfo({ lineUserId: lineId, displayName: "" });
         return;
       }
-      toast({
-        title: "驗證失敗",
-        description: err.message || "找不到此 LINE 帳號對應的員工資料",
-        variant: "destructive",
-      });
+      failAutoLogin(`驗證失敗：${loginErrorReason(err.message || "")}`);
     } finally {
       setChecking(false);
     }
@@ -679,17 +712,14 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
   function handleLineLogin() {
     const channelId = import.meta.env.VITE_LINE_CHANNEL_ID;
     if (!channelId) {
-      toast({
-        title: "LINE Login 尚未設定",
-        description: "請聯繫管理員設定 LINE Login",
-        variant: "destructive",
-      });
+      setLoginError("LINE Login 尚未設定，請聯繫管理員。");
       return;
     }
     const redirectUri = encodeURIComponent(`${window.location.origin}/portal/callback`);
     const state = Math.random().toString(36).substring(7);
     const lineAuthUrl = `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${channelId}&redirect_uri=${redirectUri}&state=${state}&scope=profile%20openid`;
-    window.location.href = lineAuthUrl;
+    // 只有失敗後的重新授權才要求再顯示同意畫面；平常登入不多一步。
+    window.location.href = loginError ? `${lineAuthUrl}&prompt=consent` : lineAuthUrl;
   }
 
   if (notBoundInfo) {
@@ -754,6 +784,18 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
               <p className="text-sm text-slate-500">請使用 LINE 帳號登入</p>
             </div>
 
+            {loginError && (
+              <div className="mb-4 rounded-lg border border-orange-200 bg-orange-50 p-3 text-left">
+                <p className="break-words text-sm text-orange-800" role="alert" data-testid="text-login-error">{loginError}</p>
+                {showRecovery && (
+                  <div className="mt-3">
+                    {/* LIFF 外「重新登入」只會重新載入，下面的 LINE 登入按鈕才有用。 */}
+                    <LineLoginRecovery showRestart={isLiffUa(navigator.userAgent ?? "")} />
+                  </div>
+                )}
+              </div>
+            )}
+
             {checking ? (
               <div className="space-y-3">
                 <div className="h-11 rounded-lg bg-slate-100 animate-pulse" />
@@ -768,7 +810,7 @@ function LineLoginScreen({ onLogin }: { onLogin: (emp: PortalEmployee) => void }
                 <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current">
                   <path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314" />
                 </svg>
-                LINE 登入
+                {loginError ? "重新授權 LINE 登入" : "LINE 登入"}
               </button>
             )}
 
