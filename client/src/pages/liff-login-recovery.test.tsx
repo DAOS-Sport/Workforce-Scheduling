@@ -34,6 +34,7 @@ beforeEach(() => {
   liffMock.getProfile.mockResolvedValue(PROFILE);
   vi.stubGlobal("fetch", vi.fn());
   window.history.replaceState({}, "", "/liff/clock-in");
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -59,13 +60,38 @@ describe("A 重新登入真的從頭走一次", () => {
     noClockButton();
   });
 
-  it("LINE 授權回來仍未登入時不再自動跳轉（避免無限來回）", async () => {
-    window.history.replaceState({}, "", "/liff/clock-in?code=abc&state=xyz");
-    liffMock.isLoggedIn.mockReturnValue(false);
-    render(<LiffClockInPage />);
+  const returnWithCode = () => {
+    window.history.replaceState({}, "", "/liff/clock-in?code=abc&state=xyz&keep=1");
+    return render(<LiffClockInPage />);
+  };
 
+  it("授權回來仍未登入（例如換了瀏覽器）只自動重試一次，之後停在說明畫面", async () => {
+    liffMock.isLoggedIn.mockReturnValue(false);
+    const first = returnWithCode();
+    await waitFor(() => expect(liffMock.login).toHaveBeenCalledTimes(1));
+    // 舊授權碼不能跟著帶進下一次的回跳網址
+    expect(window.location.search).toBe("?keep=1");
+    first.unmount();
+
+    returnWithCode();
     expect(await screen.findByTestId("button-restart-login")).toBeTruthy();
-    expect(liffMock.login).not.toHaveBeenCalled();
+    expect(liffMock.login).toHaveBeenCalledTimes(1);
+  });
+
+  it("登入成功後清掉重試記號，下次仍可自動重試", async () => {
+    liffMock.isLoggedIn.mockReturnValue(false);
+    const first = returnWithCode();
+    await waitFor(() => expect(liffMock.login).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    liffMock.isLoggedIn.mockReturnValue(true);
+    const ok = returnWithCode();
+    await screen.findByTestId("button-clock-in");
+    ok.unmount();
+
+    liffMock.isLoggedIn.mockReturnValue(false);
+    returnWithCode();
+    await waitFor(() => expect(liffMock.login).toHaveBeenCalledTimes(2));
   });
 
   it("登入成功後清掉網址上的授權碼，之後過期重載才會自動重新登入", async () => {

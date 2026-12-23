@@ -7,7 +7,7 @@ import {
   externalPortalUrl,
   type Platform,
 } from "@/lib/location-help";
-import { withTimeout } from "@/lib/line-auth";
+import { LOGIN_TIMEOUT_MS, ifStillVisible, withTimeout } from "@/lib/line-auth";
 
 interface Guide {
   title: string;
@@ -74,20 +74,29 @@ function currentOrigin(): string {
 
 /**
  * LIFF 頁面裡 openExternalBrowser=1 無效，要用 liff.openWindow({ external: true })；
- * LINE 一般內建瀏覽器則靠 openExternalBrowser=1。任何例外都退回後者。
+ * LINE 一般內建瀏覽器則靠 openExternalBrowser=1。
+ * LIFF 裡打不開時不跳頁（跳了也只是重新載入），改呼叫 onFailed。
  */
-async function openInExternalBrowser(origin: string) {
+async function openInExternalBrowser(origin: string, platform: Platform, onFailed: () => void) {
+  let inClient = false;
   try {
     const liff = (await withTimeout(import("@line/liff"), 3000)).default;
-    const liffId = import.meta.env.VITE_LIFF_ID;
-    // 看到定位說明的人通常已登入；Android 的 openWindow 沒 init 過會丟錯。
-    if (!liff.id && liffId) await withTimeout(liff.init({ liffId }), 3000);
-    if (liff.isInClient()) {
+    inClient = liff.isInClient();
+    if (inClient) {
+      const liffId = import.meta.env.VITE_LIFF_ID;
+      // Android 的 openWindow 沒 init 過會丟錯，iOS 不用。init 失敗也照樣試一次。
+      if (platform !== "ios" && !liff.id && liffId) {
+        await withTimeout(liff.init({ liffId }), LOGIN_TIMEOUT_MS).catch(() => {});
+      }
       liff.openWindow({ url: portalUrl(origin), external: true });
+      ifStillVisible(onFailed);
       return;
     }
   } catch {
-    // 退回 openExternalBrowser=1
+    if (inClient) {
+      onFailed();
+      return;
+    }
   }
   window.location.href = externalPortalUrl(origin);
 }
@@ -136,8 +145,10 @@ export function LocationPermissionHelp({
   ua?: string;
   origin?: string;
 }) {
+  const [openFailed, setOpenFailed] = useState(false);
   const inLine = isInLine(ua);
-  const guide = guideFor(inLine, detectPlatform(ua));
+  const platform = detectPlatform(ua);
+  const guide = guideFor(inLine, platform);
   const url = portalUrl(origin);
 
   return (
@@ -169,13 +180,18 @@ export function LocationPermissionHelp({
           <button
             type="button"
             className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-juns-teal text-sm font-medium text-white transition-all active:scale-[0.98]"
-            onClick={() => void openInExternalBrowser(origin)}
+            onClick={() => void openInExternalBrowser(origin, platform, () => setOpenFailed(true))}
             data-testid="button-open-external-browser"
           >
             <ExternalLink className="h-4 w-4" />
             改用 Safari／Chrome 開啟打卡頁
           </button>
           <p className="mt-2 text-center text-[11px] text-slate-500">開啟後用 LINE 登入即可打卡</p>
+          {openFailed && (
+            <p className="mt-2 text-center text-xs text-orange-800" role="alert">
+              這支手機沒辦法直接打開，請複製網址，貼到 Chrome／Safari 開啟
+            </p>
+          )}
 
           <p
             className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-600 select-all"

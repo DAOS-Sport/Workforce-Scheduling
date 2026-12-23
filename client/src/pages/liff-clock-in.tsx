@@ -21,6 +21,8 @@ interface ClockInResult {
 }
 
 const REQUEST_ID_REUSE_MS = 2 * 60 * 1000;
+/** 帶授權碼回來卻沒登入時，每個分頁只自動重試一次的記號。 */
+const AUTH_RETRIED_KEY = "liff_auth_retried";
 
 const newRequestId = (): string =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -98,11 +100,17 @@ export default function LiffClockInPage() {
       await liffInstance.init({ liffId });
 
       if (!liffInstance.isLoggedIn()) {
-        // LIFF 瀏覽器裡不能自己呼叫 login()；網址帶 code 代表剛授權回來，再送一次只會繞圈。
-        if (liffInstance.isInClient() || params.has("code")) {
+        // LIFF 瀏覽器裡不能自己呼叫 login()。帶 code 卻沒登入可能是授權後回到另一個瀏覽器，
+        // 自動再試一次；試過還是這樣就停下來，免得繞圈。
+        const returned = params.has("code");
+        if (liffInstance.isInClient() || (returned && sessionStorage.getItem(AUTH_RETRIED_KEY))) {
           clearTimeout(slowTimer);
           showLoginIssue("failed");
           return;
+        }
+        if (returned) {
+          sessionStorage.setItem(AUTH_RETRIED_KEY, "1");
+          window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
         }
         // 跳轉沒有發生時，逾時說明仍會出現。
         liffInstance.login();
@@ -111,6 +119,7 @@ export default function LiffClockInPage() {
 
       const userProfile = await liffInstance.getProfile();
       clearTimeout(slowTimer);
+      sessionStorage.removeItem(AUTH_RETRIED_KEY);
       // 授權碼用過就清掉，免得分頁日後重載時被當成剛授權回來而不再自動登入。
       window.history.replaceState({}, "", urlWithoutAuthParams(window.location.href));
       setProfile({

@@ -2,7 +2,7 @@
 
 /** 登入失敗後「改用手機瀏覽器打開員工入口」。 */
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { LineLoginRecovery } from "./line-login-recovery";
 
@@ -29,6 +29,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
@@ -67,6 +69,21 @@ describe("改用手機瀏覽器打開員工入口", () => {
     fireEvent.click(screen.getByTestId("button-copy-portal-url"));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${ORIGIN}/portal`));
     expect(await screen.findByText("已複製")).toBeTruthy();
+  });
+
+  it.each([
+    ["visible", true],
+    ["hidden", false],
+  ])("openWindow 沒丟錯、1 秒後頁面 %s", async (state, shown) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state as DocumentVisibilityState);
+    render(<LineLoginRecovery />);
+    openPortal();
+
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(liffMock.openWindow).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert") !== null).toBe(shown);
+    expect(screen.queryByTestId("button-copy-portal-url") !== null).toBe(shown);
   });
 
   it("複製失敗：請使用者長按網址", async () => {

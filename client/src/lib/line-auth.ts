@@ -22,6 +22,13 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+/** openWindow 可能不丟錯也沒打開：一秒後頁面還在前景就當作沒開成。 */
+export function ifStillVisible(onStuck: () => void): void {
+  setTimeout(() => {
+    if (document.visibilityState === "visible") onStuck();
+  }, 1000);
+}
+
 /** 從頭登入：清掉可能失效的 LIFF 登入，整頁重新載入讓 SDK 重新初始化、重新授權。 */
 export async function restartLineLogin(): Promise<void> {
   try {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ExternalLink, RotateCcw } from "lucide-react";
 import { externalPortalUrl, portalUrl } from "@/lib/location-help";
-import { restartLineLogin, withTimeout } from "@/lib/line-auth";
+import { ifStillVisible, restartLineLogin, withTimeout } from "@/lib/line-auth";
 import { CopyPortalUrlButton } from "./location-permission-help";
 
 /** 登入失敗時的補救：從頭登入，或改用手機瀏覽器走員工入口的網頁 LINE 登入。 */
@@ -18,6 +18,7 @@ export function LineLoginRecovery({ restartLabel = "重新登入" }: { restartLa
       inClient = liff.isInClient();
       if (inClient) {
         liff.openWindow({ url: portalUrl(origin), external: true });
+        ifStillVisible(() => setOpenFailed(true));
         return;
       }
     } catch {
