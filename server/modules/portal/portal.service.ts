@@ -10,7 +10,6 @@ import { dispatchService } from "../dispatch/dispatch.service";
 import { venueService } from "../venue/venue.service";
 import { scheduleSlotService } from "../scheduleSlot/scheduleSlot.service";
 import { guidelineService } from "../guideline/guideline.service";
-import { onboardingRepository } from "../guideline/onboarding.repository";
 import { onboardingService } from "../guideline/onboarding.service";
 import { ONBOARDING_CATEGORY } from "../../core/guideline/onboarding";
 import { currentMonthAckedIds, isRelevantGuideline } from "../../core/guideline/relevant";
@@ -409,7 +408,7 @@ export const portalService = {
     const myShifts = await shiftService.getShiftsByEmployeeAndDateRange(employeeId, monthStart, monthEnd);
     const myVenueIds = Array.from(new Set(myShifts.map((s) => s.venueId)));
 
-    const activeGuidelines = await onboardingRepository.activeGuidelines();
+    const activeGuidelines = await onboardingService.activeGuidelines();
     const relevant = activeGuidelines.filter((g) => isRelevantGuideline(g, myVenueIds, yearMonth));
 
     const acks = await guidelineService.getGuidelineAcksByEmployee(employeeId);

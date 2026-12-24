@@ -17,7 +17,7 @@ vi.mock("../venue/venue.repository", () => ({ venueRepository: mockData }));
 
 import { portalService } from "./portal.service";
 import { guidelineService } from "../guideline/guideline.service";
-import { onboardingRepository } from "../guideline/onboarding.repository";
+import { onboardingService } from "../guideline/onboarding.service";
 
 const employee = {
   id: 1,
@@ -136,7 +136,7 @@ describe("新人流程類別", () => {
     vi.restoreAllMocks();
     vi.mocked(mockData.getShiftsByEmployeeAndDateRange).mockResolvedValue([]);
     vi.spyOn(guidelineService, "getGuidelines").mockResolvedValue(all as any);
-    vi.spyOn(onboardingRepository, "activeGuidelines").mockResolvedValue(all as any);
+    vi.spyOn(onboardingService, "activeGuidelines").mockResolvedValue(all as any);
     vi.spyOn(guidelineService, "get").mockImplementation(async (id: number) => all.find((g) => g.id === id) as any);
   });
 

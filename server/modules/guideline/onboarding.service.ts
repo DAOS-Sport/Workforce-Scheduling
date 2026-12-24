@@ -10,6 +10,8 @@ async function activeReadings() {
 }
 
 export const onboardingService = {
+  activeGuidelines: onboardingRepository.activeGuidelines,
+
   async forEmployee(employeeId: number, guidelinesConfirmed: boolean) {
     const [[person], acks, { readings }] = await Promise.all([
       onboardingRepository.footprints(employeeId),
