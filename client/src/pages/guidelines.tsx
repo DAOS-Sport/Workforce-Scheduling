@@ -295,6 +295,7 @@ export default function GuidelinesPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/guidelines"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/guidelines/onboarding-progress"] });
       toast({ title: "已新增守則" });
       setDialogOpen(false);
     },
@@ -310,6 +311,7 @@ export default function GuidelinesPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/guidelines"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/guidelines/onboarding-progress"] });
       toast({ title: "已更新守則" });
       setDialogOpen(false);
     },
@@ -324,6 +326,7 @@ export default function GuidelinesPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/guidelines"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/guidelines/onboarding-progress"] });
       toast({ title: "已刪除守則" });
     },
     onError: (err: Error) => {

@@ -22,6 +22,7 @@ beforeEach(() => {
     if (url === "/api/guidelines/onboarding-progress") return progress();
     if (url === "/api/guidelines" && init?.method === "POST") return json({});
     if (url === "/api/guidelines") return json([flow]);
+    if (url === "/api/guidelines/1") return json(flow);
     if (url === "/api/guidelines/all-acknowledgments") {
       return json([{ id: 1, guidelineId: 1, employeeId: 3, acknowledgedAt: "2026-07-01T02:00:00Z", guidelineTitle: "虛構流程", guidelineCategory: "onboarding", employeeName: "虛構新人", employeeCode: "T003" }]);
     }
@@ -58,6 +59,34 @@ describe("後台「新人流程」分頁", () => {
     await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
     const [, init] = fetchMock.mock.calls.find(([, i]) => i?.method === "POST")!;
     expect(JSON.parse(init!.body as string)).toMatchObject({ category: "onboarding", title: "第二步", venueId: null, yearMonth: null });
+  });
+
+  it.each([
+    ["新增", "POST", () => {
+      fireEvent.click(screen.getByTestId("button-add-guideline"));
+      fireEvent.change(screen.getByTestId("input-guideline-title"), { target: { value: "第二步" } });
+      fireEvent.click(screen.getByTestId("button-save-guideline"));
+    }],
+    ["更新", "PATCH", async () => {
+      fireEvent.click(screen.getByTestId("button-edit-guideline-1"));
+      fireEvent.click(await screen.findByTestId("button-save-guideline"));
+    }],
+    ["刪除", "DELETE", () => {
+      vi.stubGlobal("confirm", () => true);
+      fireEvent.click(screen.getByTestId("button-delete-guideline-1"));
+    }],
+  ])("%s後重查新人進度", async (_name, method, act) => {
+    show(<GuidelinesPage />);
+    openTab();
+    await screen.findByTestId("row-onboarding-progress-3");
+    await screen.findByTestId("button-edit-guideline-1");
+    const progressCalls = () => fetchMock.mock.calls.filter(([url]) => url === "/api/guidelines/onboarding-progress").length;
+    expect(progressCalls()).toBe(1);
+
+    await act();
+
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === method)).toBe(true));
+    await vi.waitFor(() => expect(progressCalls()).toBe(2));
   });
 
   it("進度載入失敗只顯示一句話，仍可編輯", async () => {

@@ -1,10 +1,11 @@
 import express from "express";
 import { createServer, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { clockRecords, guidelineAcknowledgments, guidelines } from "@shared/schema";
+import { clockAmendments, clockRecords, guidelineAcknowledgments, guidelines } from "@shared/schema";
 import { addDays, taipeiClock } from "../../core/time/taipei";
 import { db, pool } from "../../infra/db";
 import { createEmployee, createRegion, createShift, createVenue, resetDatabase } from "../../test/itest";
+import { clockService } from "../clock/clock.service";
 import { portalService } from "../portal/portal.service";
 import { mountGuidelineRoutes } from "./guideline.routes";
 import { onboardingService } from "./onboarding.service";
@@ -73,6 +74,50 @@ describe("新人判定查詢", () => {
 
     await clock(e.id, "warning");
     expect((await portalService.onboarding(e.id)).steps[3].done).toBe(true);
+  });
+});
+
+describe("補打卡與後台補登", () => {
+  const clockSteps = async (employeeId: number) =>
+    (await portalService.onboarding(employeeId)).steps.slice(2).map((s) => s.done);
+
+  it("只有補登紀錄時，定位與第一次打卡都未完成；本人打卡才算", async () => {
+    const e = await person();
+    await clockService.adminCreateRecord({ employeeId: e.id, clockType: "in", clockTime: new Date().toISOString() });
+    const [amendment] = await db.insert(clockAmendments)
+      .values({ employeeId: e.id, venueId, clockType: "in", requestedTime: new Date(), reason: "虛構缺卡", status: "pending" })
+      .returning();
+    await clockService.approveAmendment(amendment.id, "approved", undefined, 1, "虛構管理員");
+    expect(await db.select().from(clockRecords)).toHaveLength(2);
+
+    expect(await clockSteps(e.id)).toEqual([false, false]);
+
+    await clock(e.id, "fail"); // 本人打卡、範圍外失敗：定位算完成
+    expect(await clockSteps(e.id)).toEqual([true, false]);
+
+    await clock(e.id, "success");
+    expect(await clockSteps(e.id)).toEqual([true, true]);
+  });
+
+  it("補登紀錄仍算足跡：很久以前的補登讓人不是新人", async () => {
+    const e = await person();
+    await clockService.adminCreateRecord({ employeeId: e.id, clockType: "in", clockTime: new Date(Date.now() - 60 * 86_400_000).toISOString() });
+    expect((await onboardingService.forEmployee(e.id, true)).isNewcomer).toBe(false);
+  });
+});
+
+describe("守則圖片", () => {
+  it("清單與後台進度查守則時不讀圖片欄位", async () => {
+    const e = await person();
+    await shiftOn(e.id, today());
+    await reading("虛構流程", "onboarding", { imageUrls: ["data:image/png;base64,AAAA"] });
+    const spy = vi.spyOn(pool, "query");
+    await onboardingService.forEmployee(e.id, true);
+    await onboardingService.progress();
+    const queries = spy.mock.calls.map(([q]) => (typeof q === "string" ? q : (q as { text: string }).text))
+      .filter((q) => q.includes('from "guidelines"'));
+    expect(queries).toHaveLength(2);
+    for (const q of queries) expect(q).not.toMatch(/image_url/);
   });
 });
 

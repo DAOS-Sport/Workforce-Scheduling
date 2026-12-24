@@ -2,16 +2,11 @@
 import { buildOnboarding, hasFootprint, isNewcomer, ONBOARDING_CATEGORY } from "../../core/guideline/onboarding";
 import { currentMonthAckedIds, isRelevantGuideline } from "../../core/guideline/relevant";
 import { taipeiClock } from "../../core/time/taipei";
-import { guidelineRepository } from "./guideline.repository";
 import { onboardingRepository } from "./onboarding.repository";
 
 async function activeReadings() {
-  const all = await guidelineRepository.getGuidelines();
-  const active = all.filter((g) => g.isActive);
-  const readings = active
-    .filter((g) => g.category === ONBOARDING_CATEGORY)
-    .map(({ imageUrl, imageUrls, ...g }) => g);
-  return { active, readings };
+  const active = await onboardingRepository.activeGuidelines();
+  return { active, readings: active.filter((g) => g.category === ONBOARDING_CATEGORY) };
 }
 
 export const onboardingService = {
