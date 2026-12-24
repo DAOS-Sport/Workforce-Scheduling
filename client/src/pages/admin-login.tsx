@@ -21,7 +21,13 @@ function cameBackTooSoon() {
 
 function goToCentralLogin() {
   try { sessionStorage.setItem(CENTRAL_LOGIN_MARK, String(Date.now())); } catch {}
-  window.location.replace("/__auth/login?return_to=" + encodeURIComponent(currentUrl()));
+  // LINE 回呼頁的網址帶著一次性代碼，不能當成登入後要回去的頁面
+  const returnTo = window.location.pathname === "/admin/line-callback" ? "/" : currentUrl();
+  window.location.replace("/__auth/login?return_to=" + encodeURIComponent(returnTo));
+}
+
+function GoogleLoginButton({ className = "w-full", disabled }: { className?: string; disabled?: boolean }) {
+  return <Button type="button" className={className} disabled={disabled} onClick={goToCentralLogin} data-testid="button-google-login">使用 Google 登入</Button>;
 }
 
 // 目前網址，去掉只給登入頁看的參數
@@ -44,7 +50,7 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [processing, setProcessing] = useState(false);
-  const [options, setOptions] = useState<{ sharedPasswordEnabled: boolean; lineEnabled: boolean }>();
+  const [options, setOptions] = useState<{ sharedPasswordEnabled: boolean; lineEnabled: boolean; centralLogin?: boolean }>();
   const [central, setCentral] = useState<"checking" | "redirecting" | "stuck" | "off">(() =>
     window.location.pathname === "/admin/line-callback" || new URLSearchParams(window.location.search).get("legacy") === "1"
       ? "off"
@@ -134,9 +140,12 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
 
   if (central === "checking" || central === "redirecting") {
     return (
-      <div className="min-h-screen flex items-center justify-center gap-2 text-muted-foreground">
-        <Loader2 className="h-8 w-8 animate-spin" />
-        {central === "redirecting" && <p>正在前往員工登入…</p>}
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <Loader2 className="h-8 w-8 animate-spin" />
+          {central === "redirecting" && <p>正在前往員工登入…</p>}
+        </div>
+        {central === "redirecting" && <GoogleLoginButton className="w-full max-w-xs" />}
       </div>
     );
   }
@@ -147,8 +156,8 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
         <Card className="w-full max-w-sm p-8 text-center space-y-4">
           <p role="alert" className="font-semibold">{failure === "denied" ? "此帳號沒有排班後台權限" : failure === "down" ? "登入中心暫時無法連線" : "登入沒有完成"}</p>
           {failure === "denied"
-            ? <form method="post" action="/__auth/logout"><Button type="submit" className="w-full">換帳號登入</Button></form>
-            : <Button type="button" className="w-full" onClick={() => { setCentral("redirecting"); goToCentralLogin(); }}>再試一次</Button>}
+            ? <form method="post" action="/__auth/logout"><Button type="submit" className="w-full">換 Google 帳號登入</Button></form>
+            : <GoogleLoginButton />}
           <Button asChild variant="outline" className="w-full"><a href={currentUrl(true)}>使用舊登入</a></Button>
         </Card>
       </div>
@@ -172,6 +181,7 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
           </div>
         )}
 
+        {options?.centralLogin === true && <GoogleLoginButton className="w-full h-12 mb-4" disabled={processing} />}
         <Button type="button" variant="outline" className="w-full h-12 mb-4" onClick={handleLineLogin} disabled={processing || !options?.lineEnabled} data-testid="button-admin-line-login">個人 LINE 登入</Button>
         {options?.sharedPasswordEnabled && <form onSubmit={handleLogin} className="space-y-4">
           <div className="relative">
