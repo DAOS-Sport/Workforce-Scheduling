@@ -13,7 +13,7 @@ afterEach(() => {
 
 describe("admin login choices", () => {
   it("offers personal LINE login and removes shared password and dev-login when the server disables them", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ lineEnabled: true, sharedPasswordEnabled: false }) }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ lineEnabled: true, sharedPasswordEnabled: false, legacyLogin: true }) }));
     render(<AdminLoginPage onLoginSuccess={() => {}} />);
     await waitFor(() => expect((screen.getByTestId("button-admin-line-login") as HTMLButtonElement).disabled).toBe(false));
     expect(document.body.contains(screen.queryByTestId("input-admin-password"))).toBe(false);
@@ -24,7 +24,7 @@ describe("admin login choices", () => {
 
   it("keeps password login when enabled and sends only the entered password", async () => {
     const onLogin = vi.fn();
-    const fetchMock = vi.fn().mockImplementation(async (_url, init) => ({ ok: true, json: async () => init?.method === "POST" ? { id: -1 } : { lineEnabled: true, sharedPasswordEnabled: true } }));
+    const fetchMock = vi.fn().mockImplementation(async (_url, init) => ({ ok: true, json: async () => init?.method === "POST" ? { id: -1 } : { lineEnabled: true, sharedPasswordEnabled: true, legacyLogin: true } }));
     vi.stubGlobal("fetch", fetchMock);
     render(<AdminLoginPage onLoginSuccess={onLogin} />);
     const input = await screen.findByTestId("input-admin-password");
@@ -35,8 +35,8 @@ describe("admin login choices", () => {
   });
 });
 
-function stubOptions(centralLogin: boolean) {
-  vi.stubGlobal("fetch", vi.fn().mockImplementation(async (_url, init) => ({ ok: true, json: async () => init?.method === "POST" ? { id: -1 } : { lineEnabled: true, sharedPasswordEnabled: true, centralLogin } })));
+function stubOptions(centralLogin: boolean, legacyLogin = true) {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async (_url, init) => ({ ok: true, json: async () => init?.method === "POST" ? { id: -1 } : { lineEnabled: true, sharedPasswordEnabled: true, centralLogin, legacyLogin } })));
 }
 function stubLocation(pathname: string, search = "", hash = "") {
   const replace = vi.fn();
@@ -145,5 +145,45 @@ describe("central staff login", () => {
     fireEvent.click(screen.getByTestId("button-admin-login"));
     await waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
     expect(window.location.pathname + window.location.search + window.location.hash).toBe("/schedule?week=1#top");
+  });
+});
+
+describe("舊登入不可用", () => {
+  const oldChoices = () => [screen.queryByTestId("input-admin-password"), screen.queryByTestId("button-admin-line-login"), screen.queryByTestId("button-dev-login"), screen.queryByText("使用舊登入")];
+
+  it.each(["/schedule?legacy=1", "/admin/line-callback?code=c&state=s"])("%s 照沒登入處理，直接去中央登入", async (url) => {
+    const [pathname, search] = url.split("?");
+    stubOptions(true, false);
+    const replace = stubLocation(pathname, "?" + search);
+    render(<AdminLoginPage onLoginSuccess={() => {}} />);
+    await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    expect(replace.mock.calls[0][0]).toBe("/__auth/login?return_to=" + encodeURIComponent(pathname === "/schedule" ? "/schedule" : "/"));
+    expect(oldChoices()).toEqual([null, null, null, null]);
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  });
+
+  it("中央連不上時只剩 Google 按鈕", async () => {
+    stubOptions(true, false);
+    stubLocation("/", "?central=down");
+    render(<AdminLoginPage onLoginSuccess={() => {}} />);
+    expect(await screen.findByText("登入中心暫時無法連線")).toBeTruthy();
+    expect(screen.getByText("使用 Google 登入")).toBeTruthy();
+    expect(oldChoices()).toEqual([null, null, null, null]);
+  });
+
+  it("中央沒掛上時說明尚未設定，仍有 Google 按鈕", async () => {
+    stubOptions(false, false);
+    render(<AdminLoginPage onLoginSuccess={() => {}} />);
+    expect(await screen.findByText("登入服務尚未設定")).toBeTruthy();
+    expect(screen.getByText("使用 Google 登入")).toBeTruthy();
+    expect(oldChoices()).toEqual([null, null, null, null]);
+  });
+
+  it("狀態接口讀取失敗時仍有 Google 按鈕", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) }));
+    render(<AdminLoginPage onLoginSuccess={() => {}} />);
+    expect(await screen.findByText("無法讀取登入設定")).toBeTruthy();
+    expect(screen.getByText("使用 Google 登入")).toBeTruthy();
+    expect(oldChoices()).toEqual([null, null, null, null]);
   });
 });

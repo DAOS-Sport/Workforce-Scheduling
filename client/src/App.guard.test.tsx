@@ -33,7 +33,7 @@ beforeEach(() => {
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === "/api/admin/me") return me();
-    if (url === "/api/admin/login-options") return json({ sharedPasswordEnabled: true, lineEnabled: false });
+    if (url === "/api/admin/login-options") return json({ sharedPasswordEnabled: true, lineEnabled: false, legacyLogin: true });
     if (url === "/__auth/status") return json({ loggedIn });
     if (url === "/api/admin/logout") {
       me = async () => json({ message: "unauthorized" }, 401);

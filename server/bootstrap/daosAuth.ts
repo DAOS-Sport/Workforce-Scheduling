@@ -46,7 +46,7 @@ function checkCentralBeforeLogin(issuer: string): RequestHandler {
   };
 }
 
-/** 元件的登入失敗頁沒有任何按鈕；改回後台登入頁，那裡能重試、換帳號或用舊登入。 */
+/** 元件的登入失敗頁沒有任何按鈕；改回後台登入頁，那裡能重試或換帳號。 */
 const CALLBACK_FAILURE_PAGES: Record<number, string> = { 400: "/", 403: "/?central=denied", 503: "/?central=down" };
 const returnToLoginOnFailure: RequestHandler = (_req, res, next) => {
   const send = res.send;

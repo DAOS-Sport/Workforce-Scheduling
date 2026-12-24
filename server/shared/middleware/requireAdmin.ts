@@ -3,6 +3,8 @@ import { OPEN_API_PATHS, OPEN_API_PREFIXES } from "../../config/openApiPrefixes"
 import { canonicalAdminPath, hasPermission } from "@shared/admin-permissions";
 import { allowsAdminRequest } from "../../modules/admin/admin.policy";
 import { withAuditActor, type AuditActor } from "../audit/actor";
+import { legacyLoginEnabled } from "../../config/legacyLogin";
+import { httpError } from "../errors";
 import type { AdminIdentity } from "../../modules/admin/admin.service";
 
 /**
@@ -16,9 +18,14 @@ import type { AdminIdentity } from "../../modules/admin/admin.service";
  *      defensive even when the global gate already covered them.
  */
 
-/** 中央登入優先，否則舊 session；兩者都沒有回 null。 */
-async function resolveIdentity(req: Request): Promise<AdminIdentity | null> {
-  if (!req.staff && !req.session?.adminId) return null;
+/**
+ * 中央登入優先，否則舊 session（僅舊登入可用時）；兩者都沒有回 null。
+ * 舊登入不可用而中央登入又沒掛上時丟 503，不能變成不上鎖。
+ */
+export async function resolveIdentity(req: Request): Promise<AdminIdentity | null> {
+  const legacy = legacyLoginEnabled();
+  if (!legacy && !req.app?.locals.daosAuth) throw httpError(503, "登入服務尚未設定");
+  if (!req.staff && !(legacy && req.session?.adminId)) return null;
   const { adminService } = await import("../../modules/admin/admin.service");
   return req.staff ? adminService.resolveStaffIdentity(req.staff) : adminService.resolveSession(req.session);
 }

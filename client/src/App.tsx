@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient, REQUEST_FAILED_EVENT } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -25,7 +25,7 @@ import LeaveRequestsPage from "@/pages/leave-requests";
 import { Redirect } from "wouter";
 import PortalPage from "@/pages/portal";
 import LiffClockInPage from "@/pages/liff-clock-in";
-import AdminLoginPage, { clearCentralLoginMark } from "@/pages/admin-login";
+import AdminLoginPage, { clearCentralLoginMark, GoogleLoginButton } from "@/pages/admin-login";
 import MobileHrPage from "@/pages/mobile-hr";
 import GuidelineAcksPage from "@/pages/guideline-acks";
 import SopPage from "@/pages/sop";
@@ -118,7 +118,7 @@ async function isCentralSession() {
   }
 }
 
-function GuardMessage({ title, detail, action, onAction, disabled }: { title: string; detail?: string; action: string; onAction: () => void; disabled?: boolean }) {
+function GuardMessage({ title, detail, action, onAction, disabled, children }: { title: string; detail?: string; action: string; onAction: () => void; disabled?: boolean; children?: ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center">
       <div role="alert" className="space-y-2">
@@ -126,6 +126,7 @@ function GuardMessage({ title, detail, action, onAction, disabled }: { title: st
         {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
       </div>
       <Button variant="outline" onClick={onAction} disabled={disabled}>{action}</Button>
+      {children}
     </div>
   );
 }
@@ -166,7 +167,7 @@ function SessionExpiredBar() {
 
 function AdminGuard() {
   const [authKey, setAuthKey] = useState(0);
-  const { data, isLoading, refetch } = useQuery<{ me?: AdminMe; forbidden?: string }>({
+  const { data, error, isLoading, refetch } = useQuery<{ me?: AdminMe; forbidden?: string }>({
     queryKey: ["/api/admin/me", authKey],
     queryFn: async () => {
       const res = await fetch("/api/admin/me", { credentials: "include" });
@@ -175,7 +176,7 @@ function AdminGuard() {
         const body = await res.json().catch(() => null);
         return { forbidden: body?.message || "此帳號沒有後台權限" };
       }
-      if (!res.ok) throw new Error("無法確認登入狀態");
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || "無法確認登入狀態");
       return { me: await res.json() };
     },
     retry: false,
@@ -203,7 +204,7 @@ function AdminGuard() {
   }
 
   if (!data) {
-    return <GuardMessage title="暫時無法確認登入狀態" action="重試" onAction={() => void refetch()} />;
+    return <GuardMessage title="暫時無法確認登入狀態" detail={error?.message} action="重試" onAction={() => void refetch()}><GoogleLoginButton className="" /></GuardMessage>;
   }
 
   if (data.forbidden) {
