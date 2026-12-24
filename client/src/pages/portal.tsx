@@ -26,6 +26,7 @@ import { LocationPermissionHelp } from "@/components/portal/location-permission-
 import { detectPlatform, isInLine } from "@/lib/location-help";
 import { LineLoginRecovery } from "@/components/portal/line-login-recovery";
 import { CompanySystemsOpenHelp, openCompanySystems } from "@/components/portal/company-systems";
+import { OnboardingHomeCard, OnboardingView, onboardingKey } from "@/components/portal/onboarding";
 import { LOGIN_TIMEOUT_MS, isLiffUa, urlWithoutAuthParams } from "@/lib/line-auth";
 
 interface PortalEmployee {
@@ -422,7 +423,7 @@ function JunsHeader({
   );
 }
 
-type PortalView = "home" | "outing" | "attendance" | "schedule" | "coworkers" | "amendment" | "overtime" | "leave" | "guidelines" | "sop" | "availability" | "summer" | "summer-avail";
+type PortalView = "home" | "outing" | "attendance" | "schedule" | "coworkers" | "amendment" | "overtime" | "leave" | "guidelines" | "sop" | "availability" | "summer" | "summer-avail" | "onboarding";
 
 const VIEW_TITLES: Record<PortalView, string> = {
   home: "打卡首頁",
@@ -434,6 +435,7 @@ const VIEW_TITLES: Record<PortalView, string> = {
   overtime: "加班申請",
   leave: "請假申請",
   guidelines: "員工守則",
+  onboarding: "新人流程",
   sop: "系統使用說明",
   availability: "排班意願",
   summer: "暑假教練課表",
@@ -485,6 +487,7 @@ function SideMenuDrawer({
       label: "系統資訊",
       items: [
         { view: "guidelines", label: "員工守則", icon: BookOpen },
+        { view: "onboarding", label: "新人流程", icon: UserCheck },
         { view: "sop", label: "系統使用說明", icon: HelpCircle },
       ],
     },
@@ -961,6 +964,7 @@ function GuidelinesCheckScreen({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portal/guidelines-check", employee.id] });
+      queryClient.invalidateQueries({ queryKey: onboardingKey(employee.id) });
       toast({ title: "已確認所有守則" });
       onComplete();
     },
@@ -2893,7 +2897,7 @@ function LeaveRequestSection({ employee }: { employee: PortalEmployee }) {
 }
 
 function HomeView({
-  employee, attendance, attendanceLoading, todayShifts, userPos, clockInResult, setClockInResult, setUserPos,
+  employee, attendance, attendanceLoading, todayShifts, userPos, clockInResult, setClockInResult, setUserPos, lineUserId, onOpenOnboarding,
 }: {
   employee: PortalEmployee;
   attendance: AttendanceSummary | undefined;
@@ -2903,6 +2907,8 @@ function HomeView({
   clockInResult: ClockInResult | null;
   setClockInResult: (r: ClockInResult | null) => void;
   setUserPos: (pos: { lat: number; lng: number }) => void;
+  lineUserId: string;
+  onOpenOnboarding: () => void;
 }) {
   const [time, setTime] = useState(() => new Date());
   useEffect(() => {
@@ -2966,6 +2972,7 @@ function HomeView({
           onPositionUpdate={(lat, lng) => setUserPos({ lat, lng })}
           onResult={(result) => {
             setClockInResult(result);
+            queryClient.invalidateQueries({ queryKey: onboardingKey(employee.id) });
             if (result.status === "success" || result.status === "warning") {
               queryClient.invalidateQueries({ queryKey: ["/api/portal/my-attendance", employee.id] });
               queryClient.invalidateQueries({ queryKey: ["/api/portal/upcoming-coworkers", employee.id] });
@@ -2976,6 +2983,8 @@ function HomeView({
           todayClockOut={todayClockOut}
         />
       </div>
+
+      <OnboardingHomeCard employeeId={employee.id} lineUserId={lineUserId} onOpen={onOpenOnboarding} />
 
       <div className="px-4 pb-4">
         <div className="border border-juns-border rounded-xl bg-white overflow-hidden" data-testid="card-today-attendance">
@@ -3926,6 +3935,8 @@ function PortalMain({ employee }: { employee: PortalEmployee }) {
           clockInResult={clockInResult}
           setClockInResult={setClockInResult}
           setUserPos={setUserPos}
+          lineUserId={portalLineUserId}
+          onOpenOnboarding={() => handleNavigate("onboarding")}
         />
       )}
 
@@ -5285,6 +5296,20 @@ function PortalMain({ employee }: { employee: PortalEmployee }) {
             </div>
           </div>
         </div>
+      )}
+
+      {activeView === "onboarding" && (
+        <OnboardingView
+          employeeId={employee.id}
+          lineUserId={portalLineUserId}
+          onOpenCompanySystems={handleOpenCompanySystems}
+          renderReading={(reading) => (
+            <GuidelineItemCard
+              item={{ ...reading, imageUrl: null, imageUrls: null, venueName: null, acknowledged: reading.done }}
+              employeeId={employee.id}
+            />
+          )}
+        />
       )}
 
       {activeView === "guidelines" && (
