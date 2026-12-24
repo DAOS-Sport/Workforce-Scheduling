@@ -16,7 +16,7 @@ import { recordLog } from "../logging/collector";
 export const JOB_KEY_PREFIX = "health:job:";
 export const INTEGRATION_KEY_PREFIX = "health:integration:";
 
-export type JobTrigger = "cron" | "webhook" | "manual" | "startup";
+export type JobTrigger = "cron" | "webhook" | "manual" | "startup" | "line";
 export type IntegrationName = "line" | "mail" | "ragic" | "enrollment";
 
 const queues = new Map<string, Promise<void>>();

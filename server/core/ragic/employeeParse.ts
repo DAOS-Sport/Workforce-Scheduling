@@ -96,14 +96,14 @@ function cleanText(s: string): string {
 }
 
 // 整理為「無空白 token」：全形轉半形 + 去除所有空白與零寬字元。
-// 用於不該含空白的欄位：手機 / E-mail / LINE ID / 聘雇類別 / 在職狀態。
-function tidyToken(s: string): string {
+// 用於不該含空白的欄位：員工編號 / 手機 / E-mail / LINE ID / 聘雇類別 / 在職狀態。
+export function tidyToken(s: string): string {
   return toHalfWidth(s).replace(/[\s\u200b-\u200d\ufeff]+/g, "");
 }
 
 /** The match key of a record, available even when the name is blank. */
 export function employeeCodeOf(record: Record<string, any>): string {
-  return firstValue(record["員工編號"]);
+  return tidyToken(firstValue(record["員工編號"]));
 }
 
 export function jobTitleOf(record: Record<string, any>): string {
@@ -112,7 +112,7 @@ export function jobTitleOf(record: Record<string, any>): string {
 
 export function parseRagicRecord(record: Record<string, any>): RagicEmployee | null {
   // 單值欄位：取陣列第一個非空值。
-  // 員工編號是比對鍵 → 只去頭尾空白（不做內部清洗），避免清洗後對不到既有資料而重複新增。
+  // 員工編號是比對鍵：全形數字或夾空白照樣要對到同一個人。
   const name = cleanText(firstValue(record["姓名"]));
   const employeeCode = employeeCodeOf(record);
   if (!name || !employeeCode) return null;

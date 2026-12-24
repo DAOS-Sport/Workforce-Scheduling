@@ -45,6 +45,7 @@ const RULES: Rule[] = [
   rule(/^\/api\/system-config\/four_week_reference_date$/, ["salary-report"], ["salary-report"]),
   rule(/^\/api\/system-config\/summer-payroll-config-v1$/, ["summer"], ["summer"]),
   rule(/^\/api\/(?:ragic-sync|ragic\/sync-employees)$/, ["employees"], ["employees"]),
+  rule(/^\/api\/ragic\/not-imported$/, ["employees"], []),
   rule(/^\/api\/(?:ragic-venue-sync|ragic\/sync-venues)$/, ["venues"], ["venues"]),
   rule(/^\/api\/(?:send-shift-reminders|admin\/trigger-weekly-schedule|admin\/trigger-weekly-late-report)$/, ["dashboard"], ["dashboard"]),
   rule(/^\/api\/admin\/(?:summer-employees|schedule-assignments|manual-schedule-courses|summer-availability)(?:\/.*)?$/, ["summer"], ["summer"]),

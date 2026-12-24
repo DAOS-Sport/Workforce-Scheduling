@@ -1,15 +1,16 @@
 import { randomUUID } from "crypto";
 import { fetchAllRagicRecords, fetchH02RagicRecords } from "../../adapters/ragic";
-import { SnapshotRejected, assertSnapshotComplete, planEmployeeSync } from "../../core/ragic/employeeSync";
+import { SnapshotRejected, assertSnapshotComplete, planEmployeeSync, type NotImported } from "../../core/ragic/employeeSync";
 import { VENUE_DATA } from "../../core/ragic/venueData";
 import { LOCK_NS, withSessionLock, withTx } from "../../infra/db/tx";
-import { trackJob, type JobTrigger } from "../../shared/health/healthState";
+import { readJobState, trackJob, type JobTrigger } from "../../shared/health/healthState";
 import { httpError } from "../../shared/http/response";
 import { log } from "../../shared/log";
 import { dispatchService } from "../dispatch/dispatch.service";
 import { employeeService } from "../employee/employee.service";
 import { isValidLineUserId } from "../line/lineSignature";
 import { regionService } from "../region/region.service";
+import { systemService } from "../system/system.service";
 import { venueService } from "../venue/venue.service";
 import { ragicRepository, type SyncEventSource } from "./ragic.repository";
 
@@ -34,6 +35,9 @@ export type RagicSyncOutcome = { busy: true } | { busy: false; result: SyncResul
 /** Employee sync and venue sync each take their own key under the Ragic lock namespace. */
 const EMPLOYEE_SYNC_KEY = 0;
 const VENUE_SYNC_KEY = 1;
+
+/** Holds names, so it is read only through GET /api/ragic/not-imported, never logged and never put in the health report. */
+const NOT_IMPORTED_KEY = "ragic:not-imported";
 
 const DONE_EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -76,6 +80,7 @@ export async function syncFromRagic(dryRun = false): Promise<SyncResult> {
       else await employeeService.updateFromRagic(op.id, op.data, tx);
     }
     await ragicRepository.saveObservedStatuses(next.observed, tx);
+    await systemService.saveInternalConfig(NOT_IMPORTED_KEY, JSON.stringify({ checkedAt: new Date().toISOString(), people: next.notImported }), tx);
     return next;
   });
 
@@ -122,7 +127,8 @@ export async function runRagicSync(trigger: JobTrigger): Promise<RagicSyncOutcom
       }
     });
     if (!locked.acquired) {
-      if (trigger !== "webhook") await ragicRepository.recordEvent(randomUUID(), trigger as SyncEventSource);
+      // The sender is told to type the code again, so there is nothing to queue; queued, codes typed at the bot would keep the sync running.
+      if (trigger !== "webhook" && trigger !== "line") await ragicRepository.recordEvent(randomUUID(), trigger as SyncEventSource);
       return { busy: true };
     }
     return { busy: false, result: locked.value };
@@ -130,6 +136,30 @@ export async function runRagicSync(trigger: JobTrigger): Promise<RagicSyncOutcom
     // Requests that arrived while this sync was fetching are not covered by it.
     if (await ragicRepository.hasPendingEvents().catch(() => false)) scheduleDrain();
   }
+}
+
+/** Who the last sync could not put on the roster, and why. `checkedAt` is null until a sync has run. */
+export async function getNotImported(): Promise<{ checkedAt: string | null; people: NotImported[] }> {
+  const row = await systemService.findSystemConfig(NOT_IMPORTED_KEY);
+  return row ? JSON.parse(row.value) : { checkedAt: null, people: [] };
+}
+
+const MINUTE_MS = 60 * 1000;
+
+/**
+ * What the last sync already answers for an employee code we cannot bind; "stale" means ask Ragic again.
+ * Anyone can type codes at the bot, so all but "stale" are answered with the free reply: no new sync, no push that is billed.
+ * A run still marked "running" after 5 minutes died with its process.
+ */
+export async function lastSyncForBinding(): Promise<"fresh" | "running" | "failed" | "stale"> {
+  const last = await readJobState("ragic.sync");
+  const age = last?.lastStartedAt ? Date.now() - Date.parse(last.lastStartedAt) : Infinity;
+  if (last?.lastStatus === "running" && age < 5 * MINUTE_MS) return "running";
+  if (last?.lastStatus === "success" && age < 2 * MINUTE_MS) return "fresh";
+  // From its end, not its start: a sync that times out runs for well over a minute first.
+  const sinceFinished = last?.lastFinishedAt ? Date.now() - Date.parse(last.lastFinishedAt) : Infinity;
+  if (last?.lastStatus === "failed" && sinceFinished < 2 * MINUTE_MS) return "failed";
+  return "stale";
 }
 
 let drainTimer: NodeJS.Timeout | undefined;
