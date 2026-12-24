@@ -4,6 +4,7 @@
  *   GET    /api/portal/guidelines-check/:employeeId
  *   GET    /api/portal/guidelines/:id
  *   POST   /api/portal/acknowledge-all
+ *   GET    /api/portal/onboarding/:employeeId
  *
  * All employee-facing endpoints verify caller identity (Task #56).
  * Uses uniform response helpers (Task #79).
@@ -25,6 +26,17 @@ export function mountPortalGuidelinesRoutes(_httpServer: Server, app: Express): 
       const auth = await portalService.verifyCaller(employeeId, extractLineUserId(req));
       if (!auth.ok) return fail(res, auth.status, auth.message ?? "未授權", { code: auth.code });
       ok(res, await portalService.guidelinesCheck(employeeId));
+    } catch (err: any) {
+      fail(res, 500, err.message);
+    }
+  });
+
+  app.get("/api/portal/onboarding/:employeeId", async (req, res) => {
+    try {
+      const employeeId = parseInt(req.params.employeeId);
+      const auth = await portalService.verifyCaller(employeeId, extractLineUserId(req));
+      if (!auth.ok) return fail(res, auth.status, auth.message ?? "未授權", { code: auth.code });
+      ok(res, await portalService.onboarding(employeeId));
     } catch (err: any) {
       fail(res, 500, err.message);
     }

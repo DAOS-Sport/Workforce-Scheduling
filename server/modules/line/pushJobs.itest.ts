@@ -360,6 +360,15 @@ describe("pending guideline push after a clock-in", () => {
     expect(pushesTo(person.lineId)).toBe(1);
   });
 
+  it("says nothing about the onboarding steps", async () => {
+    const [person] = await crew([]);
+    await db.insert(guidelines).values({ category: "onboarding", title: "虛構新人流程" });
+
+    await pushPendingGuidelinesIfAny(person.employee.id, person.lineId);
+
+    expect(pushesTo(person.lineId)).toBe(0);
+  });
+
   it("tries again at the next clock-in when LINE refused the push", async () => {
     const [person] = await crew([]);
     await unreadGuideline();

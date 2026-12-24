@@ -31,6 +31,7 @@ const RULES: Rule[] = [
   rule(/^\/api\/(?:notification-recipients(?:\/[^/]+)?|test-email)$/, ["anomaly-reports"], ["anomaly-reports"]),
   rule(/^\/api\/(?:leave-requests|leave-balances)(?:\/.*)?$/, ["leave-requests"], ["leave-requests"]),
   rule(/^\/api\/guidelines\/all-acknowledgments$/, ["guideline-acks"], []),
+  rule(/^\/api\/guidelines\/onboarding-progress$/, ["guidelines", "guideline-acks"], []),
   rule(/^\/api\/guidelines\/[0-9]+\/acknowledgments$/, ["guidelines", "guideline-acks"], []),
   rule(/^\/api\/(?:guidelines(?:\/[0-9]+)?|guideline-ack)$/, ["guidelines", "guideline-acks"], ["guidelines", "guideline-acks"]),
   rule(/^\/api\/announcements(?:\/[^/]+)?$/, ["guidelines"], ["guidelines"]),

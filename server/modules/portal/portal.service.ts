@@ -10,6 +10,9 @@ import { dispatchService } from "../dispatch/dispatch.service";
 import { venueService } from "../venue/venue.service";
 import { scheduleSlotService } from "../scheduleSlot/scheduleSlot.service";
 import { guidelineService } from "../guideline/guideline.service";
+import { onboardingService } from "../guideline/onboarding.service";
+import { ONBOARDING_CATEGORY } from "../../core/guideline/onboarding";
+import { currentMonthAckedIds, isRelevantGuideline } from "../../core/guideline/relevant";
 import { attendanceService } from "../attendance/attendance.service";
 import { clockService } from "../clock/clock.service";
 import { withAuditActor } from "../../shared/audit/actor";
@@ -407,25 +410,10 @@ export const portalService = {
 
     const allGuidelines = await guidelineService.getGuidelines();
     const activeGuidelines = allGuidelines.filter((g) => g.isActive);
-    const relevant = activeGuidelines.filter((g) => {
-      if (g.category === "fixed") return g.venueId ? myVenueIds.includes(g.venueId) : true;
-      if (g.category === "monthly") return g.yearMonth === yearMonth;
-      if (g.category === "confidentiality") return true;
-      return false;
-    });
+    const relevant = activeGuidelines.filter((g) => isRelevantGuideline(g, myVenueIds, yearMonth));
 
     const acks = await guidelineService.getGuidelineAcksByEmployee(employeeId);
-    const guidelineMap = new Map(relevant.map((g) => [g.id, g]));
-    const currentMonthAckedIds = new Set(
-      acks.filter((a) => {
-        if (!a.acknowledgedAt) return false;
-        const ackDate = new Date(a.acknowledgedAt);
-        if (ackDate.getFullYear() !== now.getFullYear() || ackDate.getMonth() !== now.getMonth()) return false;
-        const g = guidelineMap.get(a.guidelineId);
-        if (g?.updatedAt && new Date(g.updatedAt) > ackDate) return false;
-        return true;
-      }).map((a) => a.guidelineId)
-    );
+    const ackedIds = currentMonthAckedIds(acks, new Map(relevant.map((g) => [g.id, g])), now);
 
     const venueMap: Record<number, string> = {};
     for (const vid of myVenueIds) {
@@ -435,10 +423,15 @@ export const portalService = {
     const items = relevant.map(({ imageUrl, imageUrls, ...g }) => ({
       ...g,
       venueName: g.venueId ? venueMap[g.venueId] || null : null,
-      acknowledged: currentMonthAckedIds.has(g.id),
+      acknowledged: ackedIds.has(g.id),
     }));
     const allAcknowledged = items.every((i) => i.acknowledged);
     return { items, allAcknowledged };
+  },
+
+  async onboarding(employeeId: number) {
+    const { allAcknowledged } = await this.guidelinesCheck(employeeId);
+    return onboardingService.forEmployee(employeeId, allAcknowledged);
   },
 
   async getGuideline(id: number, employeeId: number) {
@@ -457,7 +450,8 @@ export const portalService = {
     const isRelevant =
       (item.category === "fixed" && (!item.venueId || myVenueIds.includes(item.venueId))) ||
       (item.category === "monthly" && item.yearMonth === yearMonth) ||
-      item.category === "confidentiality";
+      item.category === "confidentiality" ||
+      item.category === ONBOARDING_CATEGORY;
     if (!isRelevant) throw httpError(403, "無權存取此守則");
     return item;
   },
@@ -470,6 +464,8 @@ export const portalService = {
     const guidelineMapAck = new Map(allGuidelines.map((g) => [g.id, g]));
 
     const existingThisMonth = existingAcks.filter((a) => {
+      // 新人流程簽過就算，不按月重簽。
+      if (guidelineMapAck.get(a.guidelineId)?.category === ONBOARDING_CATEGORY) return true;
       if (!a.acknowledgedAt) return false;
       const d = new Date(new Date(a.acknowledgedAt).toLocaleString("en-US", { timeZone: "Asia/Taipei" }));
       if (d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth()) return false;
