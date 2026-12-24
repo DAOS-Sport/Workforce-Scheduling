@@ -17,7 +17,7 @@ import {
   AlertTriangle, ClipboardCheck, BookOpen, Navigation, Loader2, XCircle,
   Wifi, Signal, Copy, MessageSquareWarning, Camera, X, ImagePlus, Send,
   Menu, Home, LogOut, FileEdit, Briefcase, BarChart2,
-  HelpCircle, Info, ChevronDown, ChevronUp, Fingerprint, FileWarning,
+  HelpCircle, Info, ChevronDown, ChevronUp, Fingerprint, FileWarning, ExternalLink,
   type LucideIcon,
   Sun,
 } from "lucide-react";
@@ -25,6 +25,7 @@ import { LEAVE_TYPES, OFF_DUTY_ROLES } from "@shared/leave";
 import { LocationPermissionHelp } from "@/components/portal/location-permission-help";
 import { detectPlatform, isInLine } from "@/lib/location-help";
 import { LineLoginRecovery } from "@/components/portal/line-login-recovery";
+import { CompanySystemsOpenHelp, openCompanySystems } from "@/components/portal/company-systems";
 import { LOGIN_TIMEOUT_MS, isLiffUa, urlWithoutAuthParams } from "@/lib/line-auth";
 
 interface PortalEmployee {
@@ -440,12 +441,13 @@ const VIEW_TITLES: Record<PortalView, string> = {
 };
 
 function SideMenuDrawer({
-  employee, activeView, amendmentRemaining, onNavigate, onClose, onLogout,
+  employee, activeView, amendmentRemaining, onNavigate, onOpenCompanySystems, onClose, onLogout,
 }: {
   employee: PortalEmployee;
   activeView: PortalView;
   amendmentRemaining: number;
   onNavigate: (view: PortalView) => void;
+  onOpenCompanySystems: () => void;
   onClose: () => void;
   onLogout: () => void;
 }) {
@@ -557,6 +559,16 @@ function SideMenuDrawer({
                   </button>
                 );
               })}
+              {cat.label === "系統資訊" && (
+                <button
+                  onClick={onOpenCompanySystems}
+                  className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium transition-colors text-slate-600 hover:bg-slate-50"
+                  data-testid="menu-item-company-systems"
+                >
+                  <ExternalLink className="h-4 w-4 shrink-0 text-slate-400" />
+                  <span className="flex-1 text-left">公司系統</span>
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -3874,6 +3886,15 @@ function PortalMain({ employee }: { employee: PortalEmployee }) {
     setDrawerOpen(false);
   }
 
+  // 提示的狀態放在這層，選單關掉、切換畫面都還在。
+  const [companyOpenFailed, setCompanyOpenFailed] = useState(false);
+
+  function handleOpenCompanySystems() {
+    setDrawerOpen(false);
+    setCompanyOpenFailed(false);
+    openCompanySystems(() => setCompanyOpenFailed(true));
+  }
+
   const headerTitle = VIEW_TITLES[activeView];
 
   return (
@@ -3887,10 +3908,13 @@ function PortalMain({ employee }: { employee: PortalEmployee }) {
           activeView={activeView}
           amendmentRemaining={amendmentRemaining}
           onNavigate={handleNavigate}
+          onOpenCompanySystems={handleOpenCompanySystems}
           onClose={() => setDrawerOpen(false)}
           onLogout={handleLogout}
         />
       )}
+
+      {companyOpenFailed && <CompanySystemsOpenHelp onClose={() => setCompanyOpenFailed(false)} />}
 
       {activeView === "home" && (
         <HomeView
