@@ -112,11 +112,11 @@ describe("守則圖片", () => {
     await shiftOn(e.id, today());
     await reading("虛構流程", "onboarding", { imageUrls: ["data:image/png;base64,AAAA"] });
     const spy = vi.spyOn(pool, "query");
-    await onboardingService.forEmployee(e.id, true);
+    await portalService.onboarding(e.id);
     await onboardingService.progress();
     const queries = spy.mock.calls.map(([q]) => (typeof q === "string" ? q : (q as { text: string }).text))
       .filter((q) => q.includes('from "guidelines"'));
-    expect(queries).toHaveLength(2);
+    expect(queries).toHaveLength(3);
     for (const q of queries) expect(q).not.toMatch(/image_url/);
   });
 });
