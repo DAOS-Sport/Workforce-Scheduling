@@ -29,7 +29,7 @@ beforeEach(() => {
     if (url === "/api/admin/me") return new Response(JSON.stringify(authenticated
       ? { id: 90001, name: "Synthetic admin", permissions: ["it-monitor:read"] }
       : { message: "unauthorized" }), { status: authenticated ? 200 : 401 });
-    if (url === "/api/admin/login-options") return new Response(JSON.stringify({ sharedPasswordEnabled: true, lineEnabled: false }));
+    if (url === "/api/admin/login-options") return new Response(JSON.stringify({ sharedPasswordEnabled: true, lineEnabled: false, legacyLogin: true }));
     if (url === "/api/admin/login" && init?.method === "POST") {
       authenticated = true;
       return new Response(JSON.stringify({ id: 90001 }));

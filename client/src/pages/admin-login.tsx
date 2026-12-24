@@ -26,7 +26,7 @@ function goToCentralLogin() {
   window.location.replace("/__auth/login?return_to=" + encodeURIComponent(returnTo));
 }
 
-function GoogleLoginButton({ className = "w-full", disabled }: { className?: string; disabled?: boolean }) {
+export function GoogleLoginButton({ className = "w-full", disabled }: { className?: string; disabled?: boolean }) {
   return <Button type="button" className={className} disabled={disabled} onClick={goToCentralLogin} data-testid="button-google-login">使用 Google 登入</Button>;
 }
 
@@ -50,11 +50,8 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [processing, setProcessing] = useState(false);
-  const [options, setOptions] = useState<{ sharedPasswordEnabled: boolean; lineEnabled: boolean; centralLogin?: boolean }>();
-  const [central, setCentral] = useState<"checking" | "redirecting" | "stuck" | "off">(() =>
-    window.location.pathname === "/admin/line-callback" || new URLSearchParams(window.location.search).get("legacy") === "1"
-      ? "off"
-      : "checking");
+  const [options, setOptions] = useState<{ sharedPasswordEnabled: boolean; lineEnabled: boolean; centralLogin?: boolean; legacyLogin?: boolean }>();
+  const [central, setCentral] = useState<"checking" | "redirecting" | "stuck" | "off">("checking");
 
   const [failure] = useState(() => new URLSearchParams(window.location.search).get("central"));
 
@@ -62,18 +59,21 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
     let active = true;
     // 用過就拿掉，否則重新整理或之後登出會再看到舊訊息
     if (failure) window.history.replaceState({}, "", currentUrl());
+    const params = new URLSearchParams(window.location.search);
+    const isLineCallback = window.location.pathname === "/admin/line-callback";
     fetch("/api/admin/login-options", { credentials: "include" }).then(async (res) => {
       if (!res.ok) throw new Error("無法讀取登入設定");
       const data = await res.json();
       if (!active) return;
       setOptions(data);
-      if (central === "off") return;
-      if (data.centralLogin !== true) setCentral("off");
+      // 只有伺服器說舊登入可用時，LINE 回呼頁和 legacy=1 才停在舊表單
+      const legacyPage = data.legacyLogin === true && (isLineCallback || params.get("legacy") === "1");
+      if (data.legacyLogin === true && isLineCallback) finishLineLogin();
+      if (legacyPage || data.centralLogin !== true) setCentral("off");
       else if (failure === "down" || failure === "denied" || cameBackTooSoon()) setCentral("stuck");
       else { setCentral("redirecting"); goToCentralLogin(); }
     }).catch((err) => { if (active) { setError(err.message); setCentral("off"); } });
-    const params = new URLSearchParams(window.location.search);
-    if (window.location.pathname === "/admin/line-callback") {
+    function finishLineLogin() {
       if (params.has("error")) setError("LINE 登入已取消，請重新登入");
       else if (params.get("code") && params.get("state")) {
         setProcessing(true);
@@ -158,11 +158,14 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
           {failure === "denied"
             ? <form method="post" action="/__auth/logout"><Button type="submit" className="w-full">換 Google 帳號登入</Button></form>
             : <GoogleLoginButton />}
-          <Button asChild variant="outline" className="w-full"><a href={currentUrl(true)}>使用舊登入</a></Button>
+          {options?.legacyLogin && <Button asChild variant="outline" className="w-full"><a href={currentUrl(true)}>使用舊登入</a></Button>}
         </Card>
       </div>
     );
   }
+
+  // 讀不到狀態時當作舊登入不可用
+  const legacy = options?.legacyLogin === true;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6" data-testid="admin-login-page">
@@ -181,9 +184,10 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
           </div>
         )}
 
-        {options?.centralLogin === true && <GoogleLoginButton className="w-full h-12 mb-4" disabled={processing} />}
-        <Button type="button" variant="outline" className="w-full h-12 mb-4" onClick={handleLineLogin} disabled={processing || !options?.lineEnabled} data-testid="button-admin-line-login">個人 LINE 登入</Button>
-        {options?.sharedPasswordEnabled && <form onSubmit={handleLogin} className="space-y-4">
+        {(options?.centralLogin === true || !legacy) && <GoogleLoginButton className="w-full h-12 mb-4" disabled={processing} />}
+        {options && !legacy && !options.centralLogin && <p className="text-sm text-center text-muted-foreground">登入服務尚未設定</p>}
+        {legacy && <Button type="button" variant="outline" className="w-full h-12 mb-4" onClick={handleLineLogin} disabled={processing || !options?.lineEnabled} data-testid="button-admin-line-login">個人 LINE 登入</Button>}
+        {legacy && options?.sharedPasswordEnabled && <form onSubmit={handleLogin} className="space-y-4">
           <div className="relative">
             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
@@ -212,9 +216,9 @@ export default function AdminLoginPage({ onLoginSuccess }: AdminLoginProps) {
             )}
           </Button>
         </form>}
-        {options && !options.sharedPasswordEnabled && <p className="text-sm text-muted-foreground">共用密碼登入已停用，請使用個人 LINE 登入。</p>}
+        {legacy && !options?.sharedPasswordEnabled && <p className="text-sm text-muted-foreground">共用密碼登入已停用，請使用個人 LINE 登入。</p>}
 
-        {IS_DEV && options?.sharedPasswordEnabled && (
+        {IS_DEV && legacy && options?.sharedPasswordEnabled && (
           <div className="mt-4 pt-4 border-t border-border/50">
             <Button
               type="button"
