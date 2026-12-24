@@ -1,6 +1,7 @@
 import { type Express } from "express";
 import { type Server } from "http";
 import { guidelineService } from "./guideline.service";
+import { onboardingService } from "./onboarding.service";
 
 export function mountGuidelineRoutes(_httpServer: Server, app: Express): void {
   app.get("/api/guidelines", async (req, res) => {
@@ -12,6 +13,15 @@ export function mountGuidelineRoutes(_httpServer: Server, app: Express): void {
   app.get("/api/guidelines/all-acknowledgments", async (_req, res) => {
     try {
       res.json(await guidelineService.allAcksWithDetails());
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // 同樣要在 /:id 之前
+  app.get("/api/guidelines/onboarding-progress", async (_req, res) => {
+    try {
+      res.json(await onboardingService.progress());
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

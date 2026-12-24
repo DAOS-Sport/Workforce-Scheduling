@@ -11,7 +11,7 @@ export const FLOW_DEFINITIONS: readonly FlowDefinition[] = [
   { id: "availability.submit", name: "排班意願填報與查詢", paths: ["/api/availabilities", "/api/portal/availability", "/api/portal/my-availabilities", "/api/portal/availability-window", "/api/portal/monthly-holidays"] },
   { id: "dispatch.manage", name: "派遣班次管理", paths: ["/api/dispatch-shifts", "/api/dispatch-shifts-cancelled"] },
   { id: "anomaly.report", name: "異常回報與處理", paths: ["/api/anomaly-report", "/api/anomaly-reports"] },
-  { id: "guideline.ack", name: "工作須知與簽收", paths: ["/api/guidelines", "/api/guideline-ack", "/api/portal/guidelines", "/api/portal/guidelines-check", "/api/portal/acknowledge-all"] },
+  { id: "guideline.ack", name: "工作須知與簽收", paths: ["/api/guidelines", "/api/guideline-ack", "/api/portal/guidelines", "/api/portal/guidelines-check", "/api/portal/acknowledge-all", "/api/portal/onboarding"] },
   { id: "attendance.import", name: "出勤匯入與紀錄", paths: ["/api/attendance-upload", "/api/attendance-uploads", "/api/attendance-records"] },
   { id: "summer.schedule", name: "暑假排班、課程匯入與發布", paths: ["/api/admin/summer-employees", "/api/admin/summer-schedule", "/api/admin/summer-availability", "/api/admin/schedule-assignments", "/api/admin/manual-schedule-courses", "/api/schedule", "/api/portal/summer-availability", "/api/portal/my-summer-shifts"] },
   { id: "portal.login", name: "員工入口登入", paths: ["/api/portal/dev-login", "/api/portal/dev-employees", "/api/portal/line-callback", "/api/portal/verify"] },

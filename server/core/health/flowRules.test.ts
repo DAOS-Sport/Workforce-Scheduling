@@ -27,6 +27,7 @@ describe("workflow routes", () => {
     ["/api/overtime-requests/3", "overtime.request"], ["/api/portal/availability", "availability.submit"],
     ["/api/dispatch-shifts-cancelled/A/2026-11-01/2026-11-30", "dispatch.manage"],
     ["/api/anomaly-reports/1", "anomaly.report"], ["/api/portal/acknowledge-all", "guideline.ack"],
+    ["/api/portal/onboarding/1", "guideline.ack"],
     ["/api/guideline-ack", "guideline.ack"], ["/api/liff/clock-in", "clock.entry"],
     ["/api/attendance-upload", "attendance.import"], ["/api/admin/manual-schedule-courses/1", "summer.schedule"],
     ["/api/portal/line-callback", "portal.login"], ["/api/portal/my-shifts/1/2026-11-01/2026-11-30", "portal.read"],

@@ -16,6 +16,8 @@ vi.mock("../shift/shift.repository", () => ({ shiftRepository: mockData }));
 vi.mock("../venue/venue.repository", () => ({ venueRepository: mockData }));
 
 import { portalService } from "./portal.service";
+import { guidelineService } from "../guideline/guideline.service";
+import { onboardingService } from "../guideline/onboarding.service";
 
 const employee = {
   id: 1,
@@ -123,5 +125,40 @@ describe("portalService.computeWorkmates shift review", () => {
     expect(result.myShift).toBeNull();
     expect(result.coworkers).toEqual([]);
     expect(result.message).toBe("當日無排班");
+  });
+});
+
+describe("新人流程類別", () => {
+  const card = (id: number, category: string) => ({ id, category, title: `虛構${id}`, isActive: true, venueId: null, yearMonth: null, imageUrl: null, imageUrls: null, updatedAt: new Date("2026-01-01T00:00:00Z") });
+  const all = [card(1, "confidentiality"), card(2, "onboarding")];
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(mockData.getShiftsByEmployeeAndDateRange).mockResolvedValue([]);
+    vi.spyOn(guidelineService, "getGuidelines").mockResolvedValue(all as any);
+    vi.spyOn(onboardingService, "activeGuidelines").mockResolvedValue(all as any);
+    vi.spyOn(guidelineService, "get").mockImplementation(async (id: number) => all.find((g) => g.id === id) as any);
+  });
+
+  it("打卡前的守則確認不出現新人流程", async () => {
+    vi.spyOn(guidelineService, "getGuidelineAcksByEmployee").mockResolvedValue([]);
+    const result = await portalService.guidelinesCheck(1);
+    expect(result.items.map((i) => i.id)).toEqual([1]);
+  });
+
+  it("員工讀得到新人流程的圖片內容", async () => {
+    await expect(portalService.getGuideline(2, 1)).resolves.toMatchObject({ id: 2 });
+  });
+
+  it("新人流程簽過就不重寫，即使是很久以前簽的", async () => {
+    const old = new Date("2025-01-10T00:00:00Z");
+    vi.spyOn(guidelineService, "getGuidelineAcksByEmployee").mockResolvedValue([
+      { id: 1, guidelineId: 1, employeeId: 1, acknowledgedAt: old },
+      { id: 2, guidelineId: 2, employeeId: 1, acknowledgedAt: old },
+    ]);
+    const create = vi.spyOn(guidelineService, "createGuidelineAck").mockResolvedValue({} as any);
+    await expect(portalService.acknowledgeAll(1, [1, 2])).resolves.toMatchObject({ acknowledged: 1 });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith({ guidelineId: 1, employeeId: 1 });
   });
 });
