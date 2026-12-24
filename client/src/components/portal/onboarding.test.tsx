@@ -25,6 +25,8 @@ function newcomer(overrides: Record<string, unknown> = {}) {
 const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => "" });
 /** 每次回傳目前的值；函式可回傳永不結束或失敗的 Promise。 */
 let onboarding: () => unknown;
+/** 單則守則明細（圖片類才會查）。 */
+let detail: () => unknown;
 let fetchMock: ReturnType<typeof vi.fn>;
 const callsTo = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part));
 
@@ -35,9 +37,11 @@ beforeEach(() => {
   localStorage.setItem("portal_line_user_id", "Utest");
   Object.defineProperty(window.navigator, "userAgent", { configurable: true, value: UA_DESKTOP_CHROME });
   onboarding = () => json(newcomer());
+  detail = () => json({ ...reading(11, "虛構流程", false), contentType: "image", imageUrls: ["/a.png", "/b.png"] });
   fetchMock = vi.fn(async (input: unknown) => {
     const url = String(input);
     if (url.includes("/api/portal/onboarding/")) return onboarding();
+    if (url.includes("/api/portal/guidelines/")) return detail();
     if (url.includes("/api/portal/verify")) return json({ id: 7, name: "測試員工", employeeCode: "7001", role: "教練", lineUserId: "Utest" });
     if (url.includes("guidelines-check")) return json({ items: [], allAcknowledged: true });
     if (url.includes("/api/liff/clock-in")) return json({ status: "success", clockType: "in", time: "09:00", date: "2026-07-01", venueName: "虛構館", distance: null, radius: null, nearbyVenues: [], userLat: null, userLng: null });
@@ -143,5 +147,75 @@ describe("新人流程畫面", () => {
 
     expect(await screen.findByText("目前沒有流程說明")).toBeTruthy();
     expect(screen.queryByTestId("list-onboarding-checklist")).toBeNull();
+  });
+});
+
+describe("看完才能按「我看完了」", () => {
+  const openWith = async (extra: Record<string, unknown>) => {
+    onboarding = () => json(newcomer({ readings: [{ ...reading(11, "虛構流程", false), ...extra }] }));
+    await openHome();
+    openMenuView();
+    return (await screen.findByTestId("button-onboarding-done-11")) as HTMLButtonElement;
+  };
+  const reason = () => screen.queryByTestId("text-onboarding-locked-11")?.textContent ?? null;
+  const image = (idx: number) => screen.findByTestId(`img-portal-guideline-11-${idx}`);
+
+  it("圖片類：全部圖片載入完成才能按", async () => {
+    const button = await openWith({ contentType: "image" });
+    expect(button.disabled).toBe(true);
+    expect(reason()).toBe("圖片載入中");
+
+    fireEvent.load(await image(0));
+    expect(button.disabled).toBe(true);
+    fireEvent.load(await image(1));
+    expect(button.disabled).toBe(false);
+    expect(reason()).toBeNull();
+  });
+
+  it("圖片類：快取命中、沒有 load 事件也能判定", async () => {
+    detail = () => json({ imageUrls: ["/cached.png"] });
+    const complete = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    const width = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(100);
+    try {
+      const button = await openWith({ contentType: "image" });
+      await image(0);
+      await waitFor(() => expect(button.disabled).toBe(false));
+    } finally {
+      complete.mockRestore();
+      width.mockRestore();
+    }
+  });
+
+  it.each([
+    ["其中一張壞掉", async () => { fireEvent.load(await image(0)); fireEvent.error(await image(1)); }],
+    ["明細查不到", async () => {}],
+  ])("圖片類：%s就停用並說明", async (name, act) => {
+    if (name === "明細查不到") detail = () => ({ ok: false, status: 500, json: async () => ({}), text: async () => "boom" });
+    const button = await openWith({ contentType: "image" });
+    await act();
+    await waitFor(() => expect(reason()).toBe("圖片載入失敗，請重新開啟這頁"));
+    expect(button.disabled).toBe(true);
+  });
+
+  it("圖片類但沒有任何圖片：不擋", async () => {
+    detail = () => json({ imageUrls: [] });
+    const button = await openWith({ contentType: "image" });
+    await waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it("影片類：點開過「觀看影片」才能按", async () => {
+    const button = await openWith({ contentType: "video", videoUrl: "https://example.test/v" });
+    expect(button.disabled).toBe(true);
+    expect(reason()).toBe("請先點開影片");
+
+    fireEvent.click(screen.getByTestId("link-video-11"));
+    expect(button.disabled).toBe(false);
+    expect(reason()).toBeNull();
+  });
+
+  it.each([["文字類", {}], ["沒填網址的影片類", { contentType: "video", videoUrl: null }]])("%s：直接可按", async (_name, extra) => {
+    const button = await openWith(extra);
+    expect(button.disabled).toBe(false);
+    expect(reason()).toBeNull();
   });
 });

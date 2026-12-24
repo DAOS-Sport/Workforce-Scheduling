@@ -1084,7 +1084,14 @@ function GuidelinesCheckScreen({
   );
 }
 
-function GuidelineItemCard({ item, employeeId }: { item: GuidelineItem; employeeId?: number }) {
+function GuidelineItemCard({ item, employeeId, onImagesLoaded, onImagesError, onVideoOpened }: {
+  item: GuidelineItem;
+  employeeId?: number;
+  /** 以下三個只有新人流程頁會傳，用來判斷看完了沒。 */
+  onImagesLoaded?: () => void;
+  onImagesError?: () => void;
+  onVideoOpened?: () => void;
+}) {
   const [lightbox, setLightbox] = useState<{ urls: string[]; idx: number } | null>(null);
   const [scale, setScale] = useState(1);
   const swipeStartX = useRef<number | null>(null);
@@ -1111,7 +1118,7 @@ function GuidelineItemCard({ item, employeeId }: { item: GuidelineItem; employee
     };
   }, [!!lightbox]);
 
-  const { data: fullItem, isLoading: imagesLoading } = useQuery<GuidelineItem>({
+  const { data: fullItem, isLoading: imagesLoading, isError: imagesFailed } = useQuery<GuidelineItem>({
     queryKey: ["/api/portal/guidelines", item.id, employeeId],
     queryFn: async () => {
       const lineId = (typeof window !== "undefined" ? localStorage.getItem("portal_line_user_id") : null) || "";
@@ -1125,6 +1132,19 @@ function GuidelineItemCard({ item, employeeId }: { item: GuidelineItem; employee
     },
     enabled: item.contentType === "image" && !!employeeId,
   });
+
+  const loadedImages = useRef(new Set<string>());
+  const markImageLoaded = (url: string, all: string[]) => {
+    loadedImages.current.add(url);
+    if (all.every((u) => loadedImages.current.has(u))) onImagesLoaded?.();
+  };
+  // 明細查不到，或查到了但沒有任何圖片：沒有 <img> 可回報，在這裡回報。
+  useEffect(() => {
+    if (item.contentType !== "image") return;
+    if (fullItem) {
+      if (!fullItem.imageUrls?.length && !fullItem.imageUrl) onImagesLoaded?.();
+    } else if (imagesFailed) onImagesError?.();
+  }, [item.contentType, fullItem, imagesFailed]);
 
   const getPinchDist = (e: React.TouchEvent) => {
     if (e.touches.length < 2) return null;
@@ -1211,6 +1231,7 @@ function GuidelineItemCard({ item, employeeId }: { item: GuidelineItem; employee
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-xs text-juns-teal underline mt-1 inline-block"
+                onClick={onVideoOpened}
                 data-testid={`link-video-${item.id}`}
               >
                 觀看影片
@@ -1237,6 +1258,10 @@ function GuidelineItemCard({ item, employeeId }: { item: GuidelineItem; employee
                       alt={`${item.title} ${idx + 1}`}
                       className="w-full max-h-64 object-contain rounded-lg border border-juns-border cursor-zoom-in active:opacity-80"
                       onClick={() => setLightbox({ urls, idx })}
+                      // 快取命中時圖片可能在掛上 onLoad 前就好了，掛載時再看一次。
+                      ref={onImagesLoaded && ((img) => { if (img?.complete && img.naturalWidth > 0) markImageLoaded(url, urls); })}
+                      onLoad={onImagesLoaded && (() => markImageLoaded(url, urls))}
+                      onError={onImagesError}
                       data-testid={`img-portal-guideline-${item.id}-${idx}`}
                     />
                   ))}
@@ -5303,10 +5328,11 @@ function PortalMain({ employee }: { employee: PortalEmployee }) {
           employeeId={employee.id}
           lineUserId={portalLineUserId}
           onOpenCompanySystems={handleOpenCompanySystems}
-          renderReading={(reading) => (
+          renderReading={(reading, watch) => (
             <GuidelineItemCard
               item={{ ...reading, imageUrl: null, imageUrls: null, venueName: null, acknowledged: reading.done }}
               employeeId={employee.id}
+              {...watch}
             />
           )}
         />

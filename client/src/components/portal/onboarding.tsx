@@ -1,5 +1,5 @@
 /** 新人報到清單。只提醒，絕不擋打卡：首頁小卡在載入中或查詢失敗時什麼也不顯示。 */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Circle, ClipboardCheck, ExternalLink } from "lucide-react";
 import { queryClient } from "@/lib/queryClient";
@@ -42,6 +42,56 @@ function useOnboarding(employeeId: number, lineUserId: string) {
 
 type Who = { employeeId: number; lineUserId: string };
 
+/** 內容卡片回報「看完了沒」用的回呼。 */
+export interface ReadingWatch {
+  onImagesLoaded: () => void;
+  onImagesError: () => void;
+  onVideoOpened: () => void;
+}
+
+type RenderReading = (reading: OnboardingReading, watch?: ReadingWatch) => ReactNode;
+
+/** 一則流程內容；還沒確認的，看完才能按「我看完了」（只在畫面上限制）。 */
+function ReadingEntry({ reading, renderReading, sending, onAck }: {
+  reading: OnboardingReading;
+  renderReading: RenderReading;
+  sending: boolean;
+  onAck: () => void;
+}) {
+  const [images, setImages] = useState<"loading" | "loaded" | "error">("loading");
+  const [videoOpened, setVideoOpened] = useState(false);
+  if (reading.done) return <div className="space-y-2">{renderReading(reading)}</div>;
+
+  let locked: string | null = null;
+  if (reading.contentType === "image" && images !== "loaded") {
+    locked = images === "error" ? "圖片載入失敗，請重新開啟這頁" : "圖片載入中";
+  }
+  // 沒填網址的影片沒有連結可點，不擋。
+  if (reading.contentType === "video" && reading.videoUrl && !videoOpened) locked = "請先點開影片";
+
+  return (
+    <div className="space-y-2">
+      {renderReading(reading, {
+        onImagesLoaded: () => setImages("loaded"),
+        onImagesError: () => setImages("error"),
+        onVideoOpened: () => setVideoOpened(true),
+      })}
+      <button
+        type="button"
+        className="w-full h-10 rounded-lg bg-juns-green hover:bg-juns-green/90 text-white text-sm font-medium disabled:opacity-50"
+        disabled={sending || !!locked}
+        onClick={onAck}
+        data-testid={`button-onboarding-done-${reading.id}`}
+      >
+        我看完了
+      </button>
+      {locked && (
+        <p className="text-xs text-center text-slate-500" data-testid={`text-onboarding-locked-${reading.id}`}>{locked}</p>
+      )}
+    </div>
+  );
+}
+
 export function OnboardingHomeCard({ employeeId, lineUserId, onOpen }: Who & { onOpen: () => void }) {
   const { data, isError } = useOnboarding(employeeId, lineUserId);
   if (isError || !data?.isNewcomer || data.allDone) return null;
@@ -64,7 +114,7 @@ export function OnboardingHomeCard({ employeeId, lineUserId, onOpen }: Who & { o
 export function OnboardingView({
   employeeId, lineUserId, renderReading, onOpenCompanySystems,
 }: Who & {
-  renderReading: (reading: OnboardingReading) => ReactNode;
+  renderReading: RenderReading;
   onOpenCompanySystems: () => void;
 }) {
   const { toast } = useToast();
@@ -112,20 +162,7 @@ export function OnboardingView({
             <p className="text-sm text-center text-slate-400 py-3">目前沒有流程說明</p>
           ) : (
             data.readings.map((r) => (
-              <div key={r.id} className="space-y-2">
-                {renderReading(r)}
-                {!r.done && (
-                  <button
-                    type="button"
-                    className="w-full h-10 rounded-lg bg-juns-green hover:bg-juns-green/90 text-white text-sm font-medium disabled:opacity-50"
-                    disabled={ack.isPending}
-                    onClick={() => ack.mutate(r.id)}
-                    data-testid={`button-onboarding-done-${r.id}`}
-                  >
-                    我看完了
-                  </button>
-                )}
-              </div>
+              <ReadingEntry key={r.id} reading={r} renderReading={renderReading} sending={ack.isPending} onAck={() => ack.mutate(r.id)} />
             ))
           )}
         </>
