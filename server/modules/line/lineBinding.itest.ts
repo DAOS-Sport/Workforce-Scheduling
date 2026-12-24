@@ -1,13 +1,13 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { employees } from "@shared/schema";
+import { employees, ragicSyncEvents } from "@shared/schema";
 import { db } from "../../infra/db";
 import { concurrently, createEmployee, createRegion, resetDatabase, warmPool } from "../../test/itest";
 import { lineUserId } from "../../test/clock";
 import { employeeRepository } from "../employee/employee.repository";
 import { employeeService } from "../employee/employee.service";
 import { LOCK_NS, withSessionLock } from "../../infra/db/tx";
-import { cancelScheduledDrain } from "../ragic/ragic.service";
+import { cancelScheduledDrain, runRagicSync } from "../ragic/ragic.service";
 import { employeeCodeIn, handleLineWebhook } from "./lineWebhook.service";
 
 // Nothing may leave this machine; keep what the bot would have said to each sender instead.
@@ -209,9 +209,25 @@ describe("an employee code the roster does not know yet", () => {
     await send(NEWCOMER, "7399991");
     await pushedText();
     line.pushed.length = 0;
+    line.said.clear();
     await send(NEWCOMER, "7399992");
-    expect(await pushedText()).toContain("還不能綁定");
+    expect(saidTo(NEWCOMER)).toContain("還不能綁定");
+    expect(line.pushed).toEqual([]);
     expect(ragic.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers with the free reply, not a push, while a sync is under way", async () => {
+    let release!: (records: Record<string, unknown>) => void;
+    ragic.fetch.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    const running = runRagicSync("manual");
+    await vi.waitFor(() => expect(ragic.fetch).toHaveBeenCalled(), { timeout: 8000 });
+    await send(NEWCOMER, CODE);
+    expect(saidTo(NEWCOMER)).toContain("正在更新");
+    expect(line.pushed).toEqual([]);
+    release(inRagic());
+    await running;
+    await send(NEWCOMER, `員編 ${CODE}`);
+    expect(saidTo(NEWCOMER)).toContain("綁定成功");
   });
 
   it("says to try again when another sync is running, and when Ragic is down", async () => {
@@ -222,11 +238,17 @@ describe("an employee code the roster does not know yet", () => {
     line.pushed.length = 0;
     ragic.fetch.mockRejectedValue(new Error("fixture down"));
     await send(NEWCOMER, "7399991");
-    expect(await pushedText()).toContain("10 分鐘後再傳一次");
+    expect(await pushedText()).toContain("5 分鐘後再傳一次");
+    expect(await db.select().from(ragicSyncEvents)).toEqual([]);
 
-    // A failed sync answers nothing, so the next try goes to Ragic again instead of blaming the record.
+    // A failed sync says nothing about the record: say so for a while, then ask Ragic again.
     line.pushed.length = 0;
+    line.said.clear();
     ragic.fetch.mockResolvedValue(inRagic());
+    await send(NEWCOMER, "7399992");
+    expect(saidTo(NEWCOMER)).toContain("暫時連不上");
+    const later = Date.now() + 3 * 60 * 1000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
     await send(NEWCOMER, `員編 ${CODE}`);
     expect(await pushedText()).toContain("綁定成功");
   });

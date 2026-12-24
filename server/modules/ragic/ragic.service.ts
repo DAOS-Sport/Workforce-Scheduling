@@ -127,7 +127,8 @@ export async function runRagicSync(trigger: JobTrigger): Promise<RagicSyncOutcom
       }
     });
     if (!locked.acquired) {
-      if (trigger !== "webhook") await ragicRepository.recordEvent(randomUUID(), trigger as SyncEventSource);
+      // The sender is told to type the code again, so there is nothing to queue; queued, codes typed at the bot would keep the sync running.
+      if (trigger !== "webhook" && trigger !== "line") await ragicRepository.recordEvent(randomUUID(), trigger as SyncEventSource);
       return { busy: true };
     }
     return { busy: false, result: locked.value };
@@ -143,16 +144,22 @@ export async function getNotImported(): Promise<{ checkedAt: string | null; peop
   return row ? JSON.parse(row.value) : { checkedAt: null, people: [] };
 }
 
-const LINE_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
 
 /**
- * Someone typed an employee code we cannot bind; HR may have entered it since the last sync, so look again now.
- * Anyone can type codes at the bot, so a sync that succeeded within the cooldown answers for this one too ("recent").
+ * What the last sync already answers for an employee code we cannot bind; "stale" means ask Ragic again.
+ * Anyone can type codes at the bot, so all but "stale" are answered with the free reply: no new sync, no push that is billed.
+ * A run still marked "running" after 5 minutes died with its process.
  */
-export async function syncForLineBinding(): Promise<"synced" | "recent" | "busy"> {
+export async function lastSyncForBinding(): Promise<"fresh" | "running" | "failed" | "stale"> {
   const last = await readJobState("ragic.sync");
-  if (last?.lastStartedAt && last.lastStatus === "success" && Date.now() - Date.parse(last.lastStartedAt) < LINE_SYNC_COOLDOWN_MS) return "recent";
-  return (await runRagicSync("line")).busy ? "busy" : "synced";
+  const age = last?.lastStartedAt ? Date.now() - Date.parse(last.lastStartedAt) : Infinity;
+  if (last?.lastStatus === "running" && age < 5 * MINUTE_MS) return "running";
+  if (last?.lastStatus === "success" && age < 2 * MINUTE_MS) return "fresh";
+  // From its end, not its start: a sync that times out runs for well over a minute first.
+  const sinceFinished = last?.lastFinishedAt ? Date.now() - Date.parse(last.lastFinishedAt) : Infinity;
+  if (last?.lastStatus === "failed" && sinceFinished < 2 * MINUTE_MS) return "failed";
+  return "stale";
 }
 
 let drainTimer: NodeJS.Timeout | undefined;

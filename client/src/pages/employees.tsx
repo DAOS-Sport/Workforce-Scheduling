@@ -305,7 +305,7 @@ export default function EmployeesPage() {
                 Ragic 有資料、但還不能打卡（{notImported.people.length} 人）
               </summary>
               <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                人資在 Ragic 改好後按「Ragic 同步」就會更新。上次檢查：{new Date(notImported.checkedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}
+                照原因改好後按「Ragic 同步」就會更新。上次檢查：{new Date(notImported.checkedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}
               </p>
               <ul className="mt-2 max-h-64 space-y-1.5 overflow-auto text-sm text-amber-900 dark:text-amber-100">
                 {notImported.people.map((p, i) => (

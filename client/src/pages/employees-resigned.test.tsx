@@ -13,13 +13,14 @@ const emp = (id: number, name: string, status: string) =>
 const requested: string[] = [];
 afterEach(() => { cleanup(); requested.length = 0; });
 
-function mount(list: any[]) {
+function mount(list: any[], notImported: unknown = null) {
   const q = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) => {
     const p = queryKey.join("/");
     requested.push(p);
     if (p === "/api/employees/manage/A") return list;
     if (p === "/api/employees/A") return list.filter((e) => e.status === "active");
     if (p === "/api/regions") return [{ id: 1, code: "A", name: "測試區" }];
+    if (p === "/api/ragic/not-imported") return notImported;
     return [];
   } } } });
   render(<QueryClientProvider client={q}><EmployeesPage /></QueryClientProvider>);
@@ -41,4 +42,20 @@ it("search still narrows resigned employees", async () => {
   fireEvent.change(screen.getByTestId("input-search-employee"), { target: { value: "離職" } });
   expect(screen.queryByTestId("row-employee-1")).toBeNull();
   expect(screen.getByTestId("row-employee-2")).toBeTruthy();
+});
+
+it("tells HR who cannot clock in yet and why", async () => {
+  mount([emp(1, "在職測試員", "active")], {
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    people: [{ name: "測試新人", employeeCode: "7000001", reasons: ["聘雇類別「約聘」不是正職或兼職"] }],
+  });
+  const card = await screen.findByTestId("card-not-imported");
+  expect(card.textContent).toContain("1 人");
+  expect(card.textContent).toContain("測試新人（7000001）：聘雇類別「約聘」不是正職或兼職");
+});
+
+it("hides the list when everyone is on the roster or no sync has run yet", async () => {
+  mount([emp(1, "在職測試員", "active")], { checkedAt: null, people: [] });
+  await screen.findByTestId("row-employee-1");
+  expect(screen.queryByTestId("card-not-imported")).toBeNull();
 });

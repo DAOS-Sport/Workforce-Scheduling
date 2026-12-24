@@ -5,7 +5,7 @@ import { formatClockInMessage } from "../clock/clockInMessage";
 import { tidyToken } from "../../core/ragic/employeeParse";
 import { maskId } from "../../shared/log";
 import { employeeService } from "../employee/employee.service";
-import { syncForLineBinding } from "../ragic/ragic.service";
+import { lastSyncForBinding, runRagicSync } from "../ragic/ragic.service";
 import { lineWebhookEventRepository } from "./lineWebhookEvent.repository";
 
 /** 先用 reply token 回覆；LINE 拒絕或連線失敗時，有 fallbackUserId 就改用推播。 */
@@ -56,19 +56,22 @@ const boundMessage = (employee: { name: string; employeeCode: string }) =>
   `🔔 接收班表通知\n\n` +
   `如有問題請洽詢主管。`;
 
+const SYNC_RUNNING_MESSAGE = "⏳ 人事資料正在更新，請 2 分鐘後再傳一次員工編號。重試兩次還是這樣，請聯絡主管或人資。";
+const SYNC_FAILED_MESSAGE = "⚠️ 暫時連不上人事系統，請 5 分鐘後再傳一次員工編號。重試兩次還是這樣，請聯絡主管或人資。";
+
 // Names the fields only: whoever typed the code may not be that employee. HR sees the exact reason on the employees page.
 const askHrMessage = (code: string) =>
   `❌ 還不能綁定員工編號「${code}」。\n\n` +
   `請先確認編號有沒有打錯，打錯就重新輸入。\n\n` +
   `編號沒錯的話，請把這段轉給人資：\n` +
-  `「請確認 Ragic 的員工編號、在職狀態（在職）、應徵職務、部門、聘雇類別（正職或兼職）都填好了。」\n\n` +
+  `「請確認 Ragic 的員工編號、在職狀態（在職）、應徵職務、部門、聘雇類別（正職或兼職）都填好了。班表的員工管理頁會列出原因。」\n\n` +
   `人資改好後，過 2 分鐘再傳一次員工編號就可以。`;
 
 /** Runs after the webhook has moved on: a sync takes about half a minute, and other people's events must not wait for it. */
 async function syncThenBind(lineUserId: string, code: string): Promise<void> {
   try {
-    if ((await syncForLineBinding()) === "busy") {
-      await pushToLine(lineUserId, "⏳ 人事資料正在更新，請 2 分鐘後再傳一次員工編號。");
+    if ((await runRagicSync("line")).busy) {
+      await pushToLine(lineUserId, SYNC_RUNNING_MESSAGE);
       return;
     }
     const outcome = await employeeService.bindLineAccount(lineUserId, code);
@@ -82,7 +85,7 @@ async function syncThenBind(lineUserId: string, code: string): Promise<void> {
     }
   } catch (err) {
     console.error("[LINE Bind] 向 Ragic 確認失敗:", err);
-    await pushToLine(lineUserId, "⚠️ 暫時連不上人事系統，請 10 分鐘後再傳一次員工編號。").catch(() => {});
+    await pushToLine(lineUserId, SYNC_FAILED_MESSAGE).catch(() => {});
   }
 }
 
@@ -127,6 +130,11 @@ async function handleTextMessage(event: any): Promise<void> {
 
   // HR may have entered or reactivated this person since the last sync.
   if (outcome.kind === "not_found" || outcome.kind === "inactive") {
+    const last = await lastSyncForBinding();
+    if (last !== "stale") {
+      await replyToLine(replyToken, { fresh: askHrMessage(code), running: SYNC_RUNNING_MESSAGE, failed: SYNC_FAILED_MESSAGE }[last], lineUserId);
+      return;
+    }
     await replyToLine(replyToken,
       `🔎 正在向人事系統確認員工編號「${code}」，約 1 分鐘後回覆您。\n\n3 分鐘內沒收到回覆，請再傳一次員工編號。`,
       lineUserId

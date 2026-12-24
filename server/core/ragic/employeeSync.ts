@@ -111,8 +111,8 @@ export function planEmployeeSync(input: EmployeeSyncInput): EmployeeSyncPlan {
     if (!parsed) {
       addSkip("姓名或員工編號空白");
       const r = record as Record<string, any>;
-      if (mapStatus(tidyToken(firstValue(r["在職狀態"]))) === "active") {
-        const name = firstValue(r["姓名"]);
+      const name = firstValue(r["姓名"]);
+      if ((name || code) && mapStatus(tidyToken(firstValue(r["在職狀態"]))) !== "inactive") {
         plan.notImported.push({ employeeCode: code, name, reasons: [...(name ? [] : ["姓名空白"]), ...(code ? [] : ["員工編號空白"])] });
       }
       continue;
@@ -143,8 +143,9 @@ export function planEmployeeSync(input: EmployeeSyncInput): EmployeeSyncPlan {
     // `status` is null for a blank or unknown value; people Ragic marks as gone are not HR's problem to fix.
     if (parsed.status !== "inactive") {
       const reasons = existing
-        ? implied === "active" ? (existing.status === "active" || decides ? [] : ["班表裡已被手動停用"]) : existing.status === "active" && !decides ? [] : missingInRagic(parsed, regionId)
+        ? implied === "active" ? (existing.status === "active" || decides ? [] : ["班表裡已被手動停用，要在員工管理把狀態改回在職"]) : existing.status === "active" && !decides ? [] : missingInRagic(parsed, regionId)
         : missingInRagic(parsed, regionId);
+      if (!existing?.lineId && !/^\d{4,10}$/.test(parsed.employeeCode)) reasons.push("員工編號要是 4 到 10 位數字，才能綁定 LINE");
       if (reasons.length > 0) plan.notImported.push({ employeeCode: parsed.employeeCode, name: parsed.name, reasons });
     }
 

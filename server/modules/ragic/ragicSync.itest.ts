@@ -423,21 +423,21 @@ describe("GET /api/ragic/not-imported", () => {
     await regionA();
     expect(await get()).toEqual({ checkedAt: null, people: [] });
 
-    ragic.fetch.mockResolvedValue(snapshot(record("E001"), record("E002", { 聘雇類別: "約聘" })));
+    ragic.fetch.mockResolvedValue(snapshot(record("1000001"), record("1000002", { 聘雇類別: "約聘" })));
     await runRagicSync("cron");
     const before = await get();
     expect(before.checkedAt).toEqual(expect.any(String));
-    expect(before.people.map((p: any) => p.employeeCode)).toEqual(["E002"]);
+    expect(before.people.map((p: any) => p.employeeCode)).toEqual(["1000002"]);
     expect(before.people[0].reasons[0]).toContain("約聘");
 
-    ragic.fetch.mockResolvedValue(snapshot(record("E001"), record("E002")));
+    ragic.fetch.mockResolvedValue(snapshot(record("1000001"), record("1000002")));
     await runRagicSync("manual");
     expect((await get()).people).toEqual([]);
   });
 
   it("keeps names out of the health record of the job", async () => {
     await regionA();
-    ragic.fetch.mockResolvedValue(snapshot(record("E001"), record("E002", { 聘雇類別: "約聘" })));
+    ragic.fetch.mockResolvedValue(snapshot(record("1000001"), record("1000002", { 聘雇類別: "約聘" })));
     await runRagicSync("cron");
     expect(JSON.stringify(await readJobState("ragic.sync"))).not.toContain("虛構");
   });
