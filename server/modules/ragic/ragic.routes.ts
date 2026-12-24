@@ -13,6 +13,7 @@
  * "手動觸發 Ragic 同步" buttons should call going forward):
  *   POST /api/ragic/sync-employees
  *   POST /api/ragic/sync-venues
+ *   GET  /api/ragic/not-imported — who the last sync left off the roster, and why
  *
  * Webhook URL (public prefix, protected by RAGIC_WEBHOOK_SECRET):
  *   POST /api/ragic/webhook/h01
@@ -24,7 +25,7 @@
 import { type Express, type Request, type Response } from "express";
 import { type Server } from "http";
 import { timingSafeEqual } from "crypto";
-import { acceptWebhook, runRagicSync, runVenueSync } from "./ragic.service";
+import { acceptWebhook, getNotImported, runRagicSync, runVenueSync } from "./ragic.service";
 import { trackJob } from "../../shared/health/healthState";
 
 function getWebhookSecret(req: Request): string {
@@ -98,4 +99,12 @@ export function mountRagicRoutes(_httpServer: Server, app: Express): void {
   // Module-scoped URLs (Task #73 重構 D).
   app.post("/api/ragic/sync-employees", respondEmployeeSync);
   app.post("/api/ragic/sync-venues", respondVenueSync);
+
+  app.get("/api/ragic/not-imported", async (_req, res) => {
+    try {
+      res.json(await getNotImported());
+    } catch (err: any) {
+      res.status(err.status || 500).json({ message: err.message });
+    }
+  });
 }

@@ -45,6 +45,47 @@ function plan(records: Record<string, unknown>, locals: Employee[] = [], observe
   return planEmployeeSync({ records, locals, regionIdByCode: new Map([["A", 1]]), observed: new Map(observed), isValidLineId });
 }
 
+describe("notImported: who cannot clock in yet, and what HR has to change", () => {
+  const reasonsFor = (record: Record<string, unknown>, locals: Employee[] = [], observed: Array<[string, ImpliedStatus]> = []) =>
+    plan(snapshot(record), locals, observed).notImported.map((p) => p.reasons.join("；"));
+
+  it("lists every missing field at once, so HR fixes the record in one go", () => {
+    const [reasons] = reasonsFor(ragicRecord({ 部門: ["虛構新場館"], 聘雇類別: "約聘", 應徵職務: ["會計"], 在職狀態: "未入職" }));
+    expect(reasons).toContain("未入職");
+    expect(reasons).toContain("會計");
+    expect(reasons).toContain("虛構新場館");
+    expect(reasons).toContain("約聘");
+  });
+
+  it("says nothing about people who are on the roster, are created now, or have left", () => {
+    expect(reasonsFor(ragicRecord())).toEqual([]);
+    expect(reasonsFor(ragicRecord(), [employee()])).toEqual([]);
+    expect(reasonsFor(ragicRecord({ 在職狀態: "離職", 部門: ["虛構新場館"] }))).toEqual([]);
+  });
+
+  it("lists an employee an administrator switched off while Ragic says 在職", () => {
+    expect(reasonsFor(ragicRecord(), [employee({ status: "inactive" })], [["E001", "active"]])).toEqual(["班表裡已被手動停用"]);
+  });
+
+  it("does not list an employee this very sync reactivates", () => {
+    expect(reasonsFor(ragicRecord(), [employee({ status: "inactive" })], [["E001", "inactive"]])).toEqual([]);
+  });
+
+  it("lists an active record without a name or a code, and two people sharing a code", () => {
+    expect(reasonsFor(ragicRecord({ 員工編號: "" }))).toEqual(["員工編號空白"]);
+    expect(reasonsFor(ragicRecord({ 姓名: "" }))).toEqual(["姓名空白"]);
+    const p = plan(snapshot(ragicRecord({ 姓名: "虛構甲" }), ragicRecord({ 姓名: "虛構乙" })));
+    expect(p.notImported).toEqual([{ employeeCode: "E001", name: "虛構甲", reasons: ["員工編號和「虛構乙」重複"] }]);
+  });
+});
+
+describe("employee codes typed by hand", () => {
+  it("matches a full-width code, or one with spaces in it, to the employee it belongs to", () => {
+    const p = plan(snapshot(ragicRecord({ 員工編號: "１３０ 5374" })), [employee({ employeeCode: "1305374" })]);
+    expect([p.created, p.updated, p.deactivated]).toEqual([0, 1, 0]);
+  });
+});
+
 describe("planEmployeeSync", () => {
   it("deactivates an existing active employee when H01 marks the employee inactive", () => {
     const p = plan(snapshot(ragicRecord({ 在職狀態: "離職" })), [employee()]);

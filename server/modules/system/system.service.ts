@@ -7,6 +7,7 @@ import ExcelJS from "exceljs";
 
 import { LEAVE_TYPES } from "@shared/leave";
 import { httpError } from "../../shared/http/response";
+import type { Executor } from "../../infra/db/tx";
 import { systemRepository } from "./system.repository";
 import { shiftService } from "../shift/shift.service";
 import { overtimeService } from "../overtime/overtime.service";
@@ -617,6 +618,11 @@ export const systemService = {
   clearOldMissingClockNotifications: systemRepository.clearOldMissingClockNotifications,
   clearOldWeeklyPushNotifications: systemRepository.clearOldWeeklyPushNotifications,
   findSystemConfig: systemRepository.getSystemConfig,
+
+  /** For settings the server itself owns; what an administrator may write goes through upsertSystemConfig above. */
+  async saveInternalConfig(key: string, value: string, tx?: Executor): Promise<void> {
+    await systemRepository.upsertSystemConfig(key, value, undefined, tx);
+  },
   getMissingClockNotificationsForDate: systemRepository.getMissingClockNotificationsForDate,
   hasWeeklyPushNotification: systemRepository.hasWeeklyPushNotification,
 };

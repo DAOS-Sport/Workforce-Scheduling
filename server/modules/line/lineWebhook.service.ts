@@ -2,8 +2,10 @@ import { replyMessages } from "../../adapters/line";
 import { pushToLine, pushPendingGuidelinesIfAny } from "./linePush.service";
 import { processClockIn } from "../clock/clockIn.service";
 import { formatClockInMessage } from "../clock/clockInMessage";
+import { tidyToken } from "../../core/ragic/employeeParse";
 import { maskId } from "../../shared/log";
 import { employeeService } from "../employee/employee.service";
+import { syncForLineBinding } from "../ragic/ragic.service";
 import { lineWebhookEventRepository } from "./lineWebhookEvent.repository";
 
 /** 先用 reply token 回覆；LINE 拒絕或連線失敗時，有 fallbackUserId 就改用推播。 */
@@ -40,6 +42,50 @@ async function handleFollowEvent(event: any): Promise<void> {
   );
 }
 
+/** The code in what someone typed: "1305374", "１３０５３７４", "130 5374" and "員工編號：1305374" are all the same answer. */
+export function employeeCodeIn(text: string): string | null {
+  return /^(?:我的)?(?:員工編號|員編|工號)?(?:是|:)?(\d{4,10})$/.exec(tidyToken(text))?.[1] ?? null;
+}
+
+const boundMessage = (employee: { name: string; employeeCode: string }) =>
+  `✅ 綁定成功！\n\n` +
+  `👤 ${employee.name}（${employee.employeeCode}）\n\n` +
+  `您現在可以使用以下功能：\n` +
+  `📍 傳送「位置訊息」進行 GPS 打卡\n` +
+  `📱 員工入口網站查詢班表\n` +
+  `🔔 接收班表通知\n\n` +
+  `如有問題請洽詢主管。`;
+
+// Names the fields only: whoever typed the code may not be that employee. HR sees the exact reason on the employees page.
+const askHrMessage = (code: string) =>
+  `❌ 還不能綁定員工編號「${code}」。\n\n` +
+  `請先確認編號有沒有打錯，打錯就重新輸入。\n\n` +
+  `編號沒錯的話，請把這段轉給人資：\n` +
+  `「請確認 Ragic 的員工編號、在職狀態（在職）、應徵職務、部門、聘雇類別（正職或兼職）都填好了。」\n\n` +
+  `人資改好後，過 2 分鐘再傳一次員工編號就可以。`;
+
+/** Runs after the webhook has moved on: a sync takes about half a minute, and other people's events must not wait for it. */
+async function syncThenBind(lineUserId: string, code: string): Promise<void> {
+  try {
+    if ((await syncForLineBinding()) === "busy") {
+      await pushToLine(lineUserId, "⏳ 人事資料正在更新，請 2 分鐘後再傳一次員工編號。");
+      return;
+    }
+    const outcome = await employeeService.bindLineAccount(lineUserId, code);
+    if (outcome.kind === "bound" || outcome.kind === "already_bound") {
+      console.log(`[LINE Bind] 員工 ID=${outcome.employee.id} 同步後綁定 LINE ID: ${maskId(lineUserId)}`);
+      await pushToLine(lineUserId, boundMessage(outcome.employee));
+    } else if (outcome.kind === "taken") {
+      await pushToLine(lineUserId, `⚠️ 員工編號「${code}」已綁定其他 LINE 帳號。\n\n如需更換綁定，請聯繫 HR 處理。`);
+    } else {
+      await pushToLine(lineUserId, askHrMessage(code));
+    }
+  } catch (err) {
+    console.error("[LINE Bind] 向 Ragic 確認失敗:", err);
+    await pushToLine(lineUserId, "⚠️ 暫時連不上人事系統，請 10 分鐘後再傳一次員工編號。").catch(() => {});
+  }
+}
+
 async function handleTextMessage(event: any): Promise<void> {
   const lineUserId = event.source?.userId;
   const replyToken = event.replyToken;
@@ -53,15 +99,15 @@ async function handleTextMessage(event: any): Promise<void> {
       lineUserId
     );
 
-  const looksLikeCode = /^\d{4,10}$/.test(text);
+  const code = employeeCodeIn(text);
   // An account whose records are all inactive may bind a new code; bindLineAccount decides that under its lock.
   const alreadyBound = await employeeService.getEmployeeByLineId(lineUserId);
-  if (alreadyBound && (alreadyBound.status === "active" || !looksLikeCode)) {
+  if (alreadyBound && (alreadyBound.status === "active" || !code)) {
     await replyAlreadyBound(alreadyBound);
     return;
   }
 
-  if (!looksLikeCode) {
+  if (!code) {
     await replyToLine(replyToken,
       `📌 請輸入您的「員工編號」（純數字）來完成帳號綁定。\n` +
       `例如：1305374\n\n` +
@@ -72,32 +118,26 @@ async function handleTextMessage(event: any): Promise<void> {
   }
 
   // The checks and the write happen together under the binding lock; the replies below come after it commits.
-  const outcome = await employeeService.bindLineAccount(lineUserId, text);
+  const outcome = await employeeService.bindLineAccount(lineUserId, code);
 
   if (outcome.kind === "already_bound") {
     await replyAlreadyBound(outcome.employee);
     return;
   }
 
-  if (outcome.kind === "not_found") {
+  // HR may have entered or reactivated this person since the last sync.
+  if (outcome.kind === "not_found" || outcome.kind === "inactive") {
     await replyToLine(replyToken,
-      `❌ 查無員工編號「${text}」，請確認後重新輸入。\n\n如有疑問請洽詢主管或 HR。`,
+      `🔎 正在向人事系統確認員工編號「${code}」，約 1 分鐘後回覆您。\n\n3 分鐘內沒收到回覆，請再傳一次員工編號。`,
       lineUserId
     );
+    void syncThenBind(lineUserId, code);
     return;
   }
 
   if (outcome.kind === "taken") {
     await replyToLine(replyToken,
-      `⚠️ 員工編號「${text}」（${outcome.employee.name}）已綁定其他 LINE 帳號。\n\n如需更換綁定，請聯繫 HR 處理。`,
-      lineUserId
-    );
-    return;
-  }
-
-  if (outcome.kind === "inactive") {
-    await replyToLine(replyToken,
-      `⚠️ 員工編號「${text}」目前為非在職狀態，無法綁定。\n\n如有疑問請洽詢 HR。`,
+      `⚠️ 員工編號「${code}」（${outcome.employee.name}）已綁定其他 LINE 帳號。\n\n如需更換綁定，請聯繫 HR 處理。`,
       lineUserId
     );
     return;
@@ -106,16 +146,7 @@ async function handleTextMessage(event: any): Promise<void> {
   const { employee } = outcome;
   console.log(`[LINE Bind] 員工 ID=${employee.id} 綁定 LINE ID: ${maskId(lineUserId)}`);
 
-  await replyToLine(replyToken,
-    `✅ 綁定成功！\n\n` +
-    `👤 ${employee.name}（${employee.employeeCode}）\n\n` +
-    `您現在可以使用以下功能：\n` +
-    `📍 傳送「位置訊息」進行 GPS 打卡\n` +
-    `📱 員工入口網站查詢班表\n` +
-    `🔔 接收班表通知\n\n` +
-    `如有問題請洽詢主管。`,
-    lineUserId
-  );
+  await replyToLine(replyToken, boundMessage(employee), lineUserId);
 }
 
 /** Reply to and act on one event. Replies and pushes happen here, after any database work has committed. */

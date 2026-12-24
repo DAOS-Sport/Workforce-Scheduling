@@ -70,6 +70,10 @@ export default function EmployeesPage() {
     queryKey: ["/api/employees", "manage", activeRegion],
   });
 
+  const { data: notImported } = useQuery<{ checkedAt: string | null; people: { employeeCode: string; name: string; reasons: string[] }[] }>({
+    queryKey: ["/api/ragic/not-imported"],
+  });
+
   // 離職員工照樣列出（狀態欄顯示「離職」），排在在職員工後面。
   const filteredEmployees = employees
     .filter((e) =>
@@ -165,6 +169,7 @@ export default function EmployeesPage() {
         return;
       }
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ragic/not-imported"] });
       setSyncResult(data);
       const parts = [`新增 ${data.created}`, `更新 ${data.updated}`, `略過 ${data.skipped}`];
       if (data.deactivated > 0) parts.splice(2, 0, `停用 ${data.deactivated}`);
@@ -290,6 +295,26 @@ export default function EmployeesPage() {
                 </ul>
               </div>
             )}
+          </Card>
+        )}
+
+        {notImported?.checkedAt && notImported.people.length > 0 && (
+          <Card className="p-4 border-amber-300 bg-amber-50 dark:bg-amber-950/20" data-testid="card-not-imported">
+            <details>
+              <summary className="cursor-pointer text-sm font-medium text-amber-800 dark:text-amber-200">
+                Ragic 有資料、但還不能打卡（{notImported.people.length} 人）
+              </summary>
+              <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                人資在 Ragic 改好後按「Ragic 同步」就會更新。上次檢查：{new Date(notImported.checkedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}
+              </p>
+              <ul className="mt-2 max-h-64 space-y-1.5 overflow-auto text-sm text-amber-900 dark:text-amber-100">
+                {notImported.people.map((p, i) => (
+                  <li key={i}>
+                    <span className="font-medium">{p.name || "（沒填姓名）"}</span>（{p.employeeCode || "沒填員工編號"}）：{p.reasons.join("；")}
+                  </li>
+                ))}
+              </ul>
+            </details>
           </Card>
         )}
 

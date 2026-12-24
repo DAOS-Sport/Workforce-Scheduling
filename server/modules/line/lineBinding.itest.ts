@@ -6,17 +6,24 @@ import { concurrently, createEmployee, createRegion, resetDatabase, warmPool } f
 import { lineUserId } from "../../test/clock";
 import { employeeRepository } from "../employee/employee.repository";
 import { employeeService } from "../employee/employee.service";
-import { handleLineWebhook } from "./lineWebhook.service";
+import { LOCK_NS, withSessionLock } from "../../infra/db/tx";
+import { cancelScheduledDrain } from "../ragic/ragic.service";
+import { employeeCodeIn, handleLineWebhook } from "./lineWebhook.service";
 
 // Nothing may leave this machine; keep what the bot would have said to each sender instead.
-const line = vi.hoisted(() => ({ said: new Map<string, string[]>() }));
+const line = vi.hoisted(() => ({ said: new Map<string, string[]>(), pushed: [] as string[] }));
+const ragic = vi.hoisted(() => ({ fetch: vi.fn() }));
+vi.mock("../../adapters/ragic", () => ({ fetchAllRagicRecords: ragic.fetch, fetchH02RagicRecords: async () => ({}) }));
 vi.mock("../../adapters/line", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../adapters/line")>()),
   replyMessages: vi.fn(async (replyToken: string, messages: { text?: string }[]) => {
     line.said.set(replyToken, [...(line.said.get(replyToken) ?? []), ...messages.map((m) => m.text ?? "")]);
     return "ok" as const;
   }),
-  pushMessages: vi.fn(async () => true),
+  pushMessages: vi.fn(async (_to: string, messages: object[]) => {
+    line.pushed.push(JSON.stringify(messages));
+    return true;
+  }),
 }));
 
 const textEvent = (from: string, text: string) => ({
@@ -154,4 +161,76 @@ describe("looking an employee up by LINE id (decision D1)", () => {
 
     expect((await employeeService.getEmployeeByLineId(A))?.id).toBe(first.id);
   });
+});
+
+describe("an employee code the roster does not know yet", () => {
+  const CODE = "7300001";
+  const NEWCOMER = lineUserId(0xc);
+  let regionId: number;
+  const inRagic = (overrides: Record<string, unknown> = {}) => ({
+    "1": { 姓名: "虛構新人", 員工編號: CODE, 部門: ["新北高中"], 應徵職務: ["救生員"], 聘雇類別: "兼職", 在職狀態: "在職", ...overrides },
+  });
+  const pushedText = () => vi.waitFor(() => { expect(line.pushed.length).toBeGreaterThan(0); return line.pushed.join("\n"); }, { timeout: 8000, interval: 25 });
+
+  beforeEach(async () => {
+    process.env.RAGIC_API_KEY = "test-key";
+    line.pushed.length = 0;
+    ragic.fetch.mockReset();
+    regionId = (await createRegion({ code: "A", name: "A 區" })).id;
+  });
+  afterEach(() => cancelScheduledDrain());
+
+  it("asks Ragic at once and binds a newcomer HR has just entered", async () => {
+    ragic.fetch.mockResolvedValue(inRagic());
+    await send(NEWCOMER, "員工編號：７３０ 0001");
+    expect(saidTo(NEWCOMER)).toContain("正在向人事系統確認");
+    expect(await pushedText()).toContain("綁定成功");
+    const [row] = await db.select().from(employees).where(eq(employees.employeeCode, CODE));
+    expect(row.lineId).toBe(NEWCOMER);
+  });
+
+  it("binds an employee Ragic has put back to 在職", async () => {
+    await createEmployee({ regionId, employeeCode: CODE, status: "inactive" });
+    ragic.fetch.mockResolvedValue(inRagic());
+    await send(NEWCOMER, CODE);
+    expect(await pushedText()).toContain("綁定成功");
+  });
+
+  it("tells the sender what to pass on to HR, without revealing the record", async () => {
+    ragic.fetch.mockResolvedValue(inRagic({ 聘雇類別: "約聘" }));
+    await send(NEWCOMER, CODE);
+    const text = await pushedText();
+    expect(text).toContain("轉給人資");
+    expect(text).not.toMatch(/約聘|虛構新人/);
+  });
+
+  it("does not sync again for every wrong code typed within the cooldown", async () => {
+    ragic.fetch.mockResolvedValue(inRagic());
+    await send(NEWCOMER, "7399991");
+    await pushedText();
+    line.pushed.length = 0;
+    await send(NEWCOMER, "7399992");
+    expect(await pushedText()).toContain("還不能綁定");
+    expect(ragic.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says to try again when another sync is running, and when Ragic is down", async () => {
+    await withSessionLock(LOCK_NS.ragicSync, 0, async () => {
+      await send(NEWCOMER, CODE);
+      expect(await pushedText()).toContain("2 分鐘後再傳一次");
+    });
+    line.pushed.length = 0;
+    ragic.fetch.mockRejectedValue(new Error("fixture down"));
+    await send(NEWCOMER, "7399991");
+    expect(await pushedText()).toContain("10 分鐘後再傳一次");
+
+    // A failed sync answers nothing, so the next try goes to Ragic again instead of blaming the record.
+    line.pushed.length = 0;
+    ragic.fetch.mockResolvedValue(inRagic());
+    await send(NEWCOMER, `員編 ${CODE}`);
+    expect(await pushedText()).toContain("綁定成功");
+  });
+
+  it.each([["1305374", "1305374"], ["１３０５３７４", "1305374"], ["我的工號是 1305374", "1305374"], ["123", null], ["0912345678901", null], ["請問班表", null]])(
+    "reads %s as %s", (text, code) => expect(employeeCodeIn(text)).toBe(code));
 });

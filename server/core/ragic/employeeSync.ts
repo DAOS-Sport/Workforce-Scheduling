@@ -6,7 +6,7 @@
  * (`observed`); in between, an administrator's edit stands. With no earlier observation Ragic decides, as it always did.
  */
 import type { Employee, InsertEmployee } from "@shared/schema";
-import { SYNC_ROLES, employeeCodeOf, jobTitleOf, mapDepartmentToRegionCode, mapRole, parseRagicRecord, type RagicEmployee } from "./employeeParse";
+import { SYNC_ROLES, employeeCodeOf, firstValue, jobTitleOf, mapDepartmentToRegionCode, mapRole, mapStatus, parseRagicRecord, tidyToken, type RagicEmployee } from "./employeeParse";
 
 export type ImpliedStatus = "active" | "inactive";
 
@@ -14,6 +14,13 @@ export type ImpliedStatus = "active" | "inactive";
 export type SyncOp =
   | { kind: "create"; data: InsertEmployee }
   | { kind: "update"; id: number; employeeCode: string; data: Partial<InsertEmployee>; reason: "ragic" | "missing" };
+
+/** Someone Ragic does not list as having left, who still cannot clock in, and every Ragic field that keeps them out. */
+export interface NotImported {
+  employeeCode: string;
+  name: string;
+  reasons: string[];
+}
 
 export interface EmployeeSyncPlan {
   ops: SyncOp[];
@@ -25,6 +32,7 @@ export interface EmployeeSyncPlan {
   deactivated: number;
   errors: string[];
   skipReasons: Record<string, number>;
+  notImported: NotImported[];
   totalFetched: number;
   /** How many distinct employee codes the snapshot lists, blank-name records included. */
   listedCodeCount: number;
@@ -57,6 +65,16 @@ export function assertSnapshotComplete(plan: EmployeeSyncPlan): void {
 const impliedStatus = (parsed: RagicEmployee): ImpliedStatus =>
   SYNC_ROLES.includes(parsed.role) && parsed.status === "active" ? "active" : "inactive";
 
+/** What HR has to change in Ragic before this person can be on the roster; empty when nothing is missing. */
+function missingInRagic(parsed: RagicEmployee, regionId: number | null | undefined): string[] {
+  const reasons: string[] = [];
+  if (parsed.status !== "active") reasons.push(`在職狀態是「${parsed.rawStatus || "空白"}」，要改成「在職」`);
+  if (!SYNC_ROLES.includes(parsed.role)) reasons.push(`應徵職務「${parsed.rawRole || "空白"}」不是打卡職務（${SYNC_ROLES.join("、")}）`);
+  if (!regionId) reasons.push(`部門「${parsed.department || "空白"}」系統還不認得，新場館要請資訊人員加入`);
+  if (!parsed.employmentType) reasons.push(`聘雇類別「${parsed.rawEmploymentType || "空白"}」不是正職或兼職`);
+  return reasons;
+}
+
 /** Ragic owns the status when it implies something other than it did last time, or has not been seen before. */
 const ragicDecides = (observed: ImpliedStatus | undefined, implied: ImpliedStatus): boolean => observed === undefined || observed !== implied;
 
@@ -71,6 +89,7 @@ export function planEmployeeSync(input: EmployeeSyncInput): EmployeeSyncPlan {
     deactivated: 0,
     errors: [],
     skipReasons: {},
+    notImported: [],
     totalFetched: Object.keys(input.records).length,
     listedCodeCount: 0,
   };
@@ -91,9 +110,20 @@ export function planEmployeeSync(input: EmployeeSyncInput): EmployeeSyncPlan {
     const parsed = parseRagicRecord(record as Record<string, any>);
     if (!parsed) {
       addSkip("姓名或員工編號空白");
+      const r = record as Record<string, any>;
+      if (mapStatus(tidyToken(firstValue(r["在職狀態"]))) === "active") {
+        const name = firstValue(r["姓名"]);
+        plan.notImported.push({ employeeCode: code, name, reasons: [...(name ? [] : ["姓名空白"]), ...(code ? [] : ["員工編號空白"])] });
+      }
       continue;
     }
-    if (latestByCode.has(parsed.employeeCode)) addSkip("同員工編號有較新的紀錄");
+    const older = latestByCode.get(parsed.employeeCode);
+    if (older) {
+      addSkip("同員工編號有較新的紀錄");
+      if (older.status === "active" && parsed.status === "active" && older.name !== parsed.name) {
+        plan.notImported.push({ employeeCode: older.employeeCode, name: older.name, reasons: [`員工編號和「${parsed.name}」重複`] });
+      }
+    }
     latestByCode.set(parsed.employeeCode, parsed);
   }
 
@@ -107,6 +137,16 @@ export function planEmployeeSync(input: EmployeeSyncInput): EmployeeSyncPlan {
     const existing = byCode.get(parsed.employeeCode);
     const implied = impliedStatus(parsed);
     const decides = ragicDecides(observed.get(parsed.employeeCode), implied);
+    const regionCode = mapDepartmentToRegionCode(parsed.department);
+    const regionId = regionCode ? regionIdByCode.get(regionCode) : null;
+
+    // `status` is null for a blank or unknown value; people Ragic marks as gone are not HR's problem to fix.
+    if (parsed.status !== "inactive") {
+      const reasons = existing
+        ? implied === "active" ? (existing.status === "active" || decides ? [] : ["班表裡已被手動停用"]) : existing.status === "active" && !decides ? [] : missingInRagic(parsed, regionId)
+        : missingInRagic(parsed, regionId);
+      if (reasons.length > 0) plan.notImported.push({ employeeCode: parsed.employeeCode, name: parsed.name, reasons });
+    }
 
     if (implied === "inactive") {
       if (existing) {
@@ -122,9 +162,6 @@ export function planEmployeeSync(input: EmployeeSyncInput): EmployeeSyncPlan {
       }
       continue;
     }
-
-    const regionCode = mapDepartmentToRegionCode(parsed.department);
-    const regionId = regionCode ? regionIdByCode.get(regionCode) : null;
 
     if (existing) {
       // Ragic fills a field only when it has a value; a blank never clears what is stored (a bound LINE id above all).

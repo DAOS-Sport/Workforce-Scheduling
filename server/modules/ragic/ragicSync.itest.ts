@@ -415,3 +415,30 @@ describe("venue sync leaves other venues alone", () => {
     expect(await db.select().from(venues)).toHaveLength(1);
   });
 });
+
+describe("GET /api/ragic/not-imported", () => {
+  const get = async () => (await fetch(`${base}/api/ragic/not-imported`)).json();
+
+  it("shows who the last sync left out, and drops them once HR has fixed the record", async () => {
+    await regionA();
+    expect(await get()).toEqual({ checkedAt: null, people: [] });
+
+    ragic.fetch.mockResolvedValue(snapshot(record("E001"), record("E002", { 聘雇類別: "約聘" })));
+    await runRagicSync("cron");
+    const before = await get();
+    expect(before.checkedAt).toEqual(expect.any(String));
+    expect(before.people.map((p: any) => p.employeeCode)).toEqual(["E002"]);
+    expect(before.people[0].reasons[0]).toContain("約聘");
+
+    ragic.fetch.mockResolvedValue(snapshot(record("E001"), record("E002")));
+    await runRagicSync("manual");
+    expect((await get()).people).toEqual([]);
+  });
+
+  it("keeps names out of the health record of the job", async () => {
+    await regionA();
+    ragic.fetch.mockResolvedValue(snapshot(record("E001"), record("E002", { 聘雇類別: "約聘" })));
+    await runRagicSync("cron");
+    expect(JSON.stringify(await readJobState("ragic.sync"))).not.toContain("虛構");
+  });
+});
