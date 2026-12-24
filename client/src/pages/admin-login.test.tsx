@@ -18,6 +18,7 @@ describe("admin login choices", () => {
     await waitFor(() => expect((screen.getByTestId("button-admin-line-login") as HTMLButtonElement).disabled).toBe(false));
     expect(document.body.contains(screen.queryByTestId("input-admin-password"))).toBe(false);
     expect(document.body.contains(screen.queryByTestId("button-dev-login"))).toBe(false);
+    expect(screen.queryByText("使用 Google 登入")).toBeNull();
     expect(document.body.contains(screen.getByText("共用密碼登入已停用，請使用個人 LINE 登入。"))).toBe(true);
   });
 
@@ -52,6 +53,7 @@ describe("central staff login", () => {
     expect(screen.queryByTestId("button-admin-line-login")).toBeNull();
     await waitFor(() => expect(replace).toHaveBeenCalledWith(redirectUrl));
     expect(screen.getByText("正在前往員工登入…")).toBeTruthy();
+    expect(screen.getByText("使用 Google 登入")).toBeTruthy();
     expect(screen.queryByTestId("input-admin-password")).toBeNull();
     expect(Number(sessionStorage.getItem(CENTRAL_LOGIN_MARK))).toBeGreaterThan(0);
   });
@@ -64,7 +66,7 @@ describe("central staff login", () => {
     expect(await screen.findByText("登入沒有完成")).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByText("使用舊登入").getAttribute("href")).toBe("/schedule?week=1&legacy=1#top");
-    fireEvent.click(screen.getByText("再試一次"));
+    fireEvent.click(screen.getByText("使用 Google 登入"));
     expect(replace).toHaveBeenCalledWith(redirectUrl);
   });
 
@@ -75,7 +77,7 @@ describe("central staff login", () => {
     expect(await screen.findByText("登入中心暫時無法連線")).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByText("使用舊登入").getAttribute("href")).toBe("/?legacy=1");
-    fireEvent.click(screen.getByText("再試一次"));
+    fireEvent.click(screen.getByText("使用 Google 登入"));
     expect(replace).toHaveBeenCalledWith("/__auth/login?return_to=%2F");
   });
 
@@ -84,7 +86,7 @@ describe("central staff login", () => {
     stubOptions(true);
     render(<AdminLoginPage onLoginSuccess={() => {}} />);
     expect(await screen.findByText("此帳號沒有排班後台權限")).toBeTruthy();
-    const form = screen.getByText("換帳號登入").closest("form")!;
+    const form = screen.getByText("換 Google 帳號登入").closest("form")!;
     expect([form.method, form.getAttribute("action")]).toEqual(["post", "/__auth/logout"]);
     expect(window.location.search).toBe("");
   });
@@ -120,6 +122,17 @@ describe("central staff login", () => {
     render(<AdminLoginPage onLoginSuccess={() => {}} />);
     expect(await screen.findByTestId("input-admin-password")).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("使用 Google 登入"));
+    expect(replace).toHaveBeenCalledWith("/__auth/login?return_to=%2F");
+  });
+
+  it("offers Google login on the old form and returns to the same page", async () => {
+    stubOptions(true);
+    const replace = stubLocation("/schedule", "?week=1&legacy=1", "#top");
+    render(<AdminLoginPage onLoginSuccess={() => {}} />);
+    fireEvent.click(await screen.findByText("使用 Google 登入"));
+    expect(screen.getByTestId("input-admin-password")).toBeTruthy();
+    expect(replace).toHaveBeenCalledWith(redirectUrl);
   });
 
   it("keeps the old form with legacy=1 and drops the parameter after login", async () => {
