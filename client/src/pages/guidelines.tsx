@@ -15,24 +15,27 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Edit2, Trash2, FileText, Video, Image, Shield, Eye, Users, BookOpen, CalendarDays, Lock, MapPin, Megaphone, Globe, X, Loader2, GripVertical } from "lucide-react";
+import { Plus, Edit2, Trash2, FileText, Video, Image, Shield, Eye, Users, BookOpen, CalendarDays, Lock, MapPin, Megaphone, Globe, X, Loader2, GripVertical, UserCheck } from "lucide-react";
 import type { Guideline, GuidelineAck, Employee, Venue, Shift } from "@shared/schema";
+import { OnboardingProgress } from "@/components/onboarding-progress";
 
 type GuidelineListItem = Omit<Guideline, "imageUrl" | "imageUrls"> & { imageCount: number };
 
-type GuidelineCategory = "fixed" | "monthly" | "confidentiality";
+type GuidelineCategory = "fixed" | "monthly" | "confidentiality" | "onboarding";
 type ActiveTab = GuidelineCategory | "announcements";
 
 const CATEGORY_LABELS: Record<GuidelineCategory, string> = {
   fixed: "固定守則",
   monthly: "每月說明",
   confidentiality: "保密同意書",
+  onboarding: "新人流程",
 };
 
 const CATEGORY_ICONS: Record<GuidelineCategory, typeof BookOpen> = {
   fixed: BookOpen,
   monthly: CalendarDays,
   confidentiality: Lock,
+  onboarding: UserCheck,
 };
 
 const REGION_LABELS: Record<string, string> = {
@@ -495,6 +498,7 @@ export default function GuidelinesPage() {
 
         {(Object.keys(CATEGORY_LABELS) as GuidelineCategory[]).map((cat) => (
           <TabsContent key={cat} value={cat} className="mt-4">
+            {cat === "onboarding" && <OnboardingProgress />}
             {isLoading ? (
               <div className="space-y-3">
                 <Skeleton className="h-20 w-full" />

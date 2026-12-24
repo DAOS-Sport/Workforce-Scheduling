@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Search, CheckCircle2, Clock, BookOpen, CalendarDays, Lock, Filter, X } from "lucide-react";
+import { Plus, Search, CheckCircle2, Clock, BookOpen, CalendarDays, Lock, Filter, X, UserCheck } from "lucide-react";
 
 interface AckDetail {
   id: number;
@@ -36,18 +36,21 @@ const CATEGORY_LABELS: Record<string, string> = {
   fixed: "固定守則",
   monthly: "每月說明",
   confidentiality: "保密同意書",
+  onboarding: "新人流程",
 };
 
 const CATEGORY_COLORS: Record<string, string> = {
   fixed: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
   monthly: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
   confidentiality: "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
+  onboarding: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
 };
 
 const CATEGORY_ICONS: Record<string, typeof BookOpen> = {
   fixed: BookOpen,
   monthly: CalendarDays,
   confidentiality: Lock,
+  onboarding: UserCheck,
 };
 
 function formatTaiwanTime(dt: string | null): { date: string; time: string } {
@@ -81,7 +84,7 @@ export default function GuidelineAcksPage() {
   const [newForm, setNewForm] = useState({
     title: "",
     content: "",
-    category: "fixed" as "fixed" | "monthly" | "confidentiality",
+    category: "fixed" as "fixed" | "monthly" | "confidentiality" | "onboarding",
     yearMonth: getCurrentYearMonth(),
     isActive: true,
     sortOrder: 0,
@@ -102,7 +105,8 @@ export default function GuidelineAcksPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/guidelines"] });
       queryClient.invalidateQueries({ queryKey: ["/api/guidelines/all-acknowledgments"] });
-      toast({ title: "✅ 守則已建立", description: `「${newForm.title}」已新增，員工下次登入時將需確認閱讀。` });
+      const where = newForm.category === "onboarding" ? "員工可在「新人流程」查看。" : "員工下次登入時將需確認閱讀。";
+      toast({ title: "✅ 守則已建立", description: `「${newForm.title}」已新增，${where}` });
       setCreateOpen(false);
       setNewForm({ title: "", content: "", category: "fixed", yearMonth: getCurrentYearMonth(), isActive: true, sortOrder: 0 });
     },
@@ -237,6 +241,7 @@ export default function GuidelineAcksPage() {
                   <SelectItem value="fixed">固定守則</SelectItem>
                   <SelectItem value="monthly">每月說明</SelectItem>
                   <SelectItem value="confidentiality">保密同意書</SelectItem>
+                  <SelectItem value="onboarding">新人流程</SelectItem>
                 </SelectContent>
               </Select>
               <Select value={filterGuidelineId} onValueChange={setFilterGuidelineId}>
@@ -360,7 +365,9 @@ export default function GuidelineAcksPage() {
             <DialogTitle>新增守則</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground -mt-1">
-            建立後，符合條件的員工下次進入系統時將被要求點選確認閱讀。
+            {newForm.category === "onboarding"
+              ? "建立後顯示在員工入口的「新人流程」，只提醒、不擋打卡。"
+              : "建立後，符合條件的員工下次進入系統時將被要求點選確認閱讀。"}
           </p>
           <div className="space-y-4 mt-1">
             <div className="space-y-1.5">
@@ -386,6 +393,7 @@ export default function GuidelineAcksPage() {
                   <SelectItem value="fixed">固定守則（長期有效）</SelectItem>
                   <SelectItem value="monthly">每月說明（指定月份）</SelectItem>
                   <SelectItem value="confidentiality">保密同意書</SelectItem>
+                  <SelectItem value="onboarding">新人流程（不擋打卡）</SelectItem>
                 </SelectContent>
               </Select>
             </div>
