@@ -50,15 +50,16 @@ async function ensureLiffInit(liff: typeof import("@line/liff").default): Promis
 }
 
 /**
- * 用手機的 Safari／Chrome 打開員工入口。
+ * 用手機的 Safari／Chrome 打開指定網址。
  * LIFF 裡 openExternalBrowser=1 無效（只會重新載入），要用 liff.openWindow；
- * 打不開時一律呼叫 onFailed 留在原頁。LINE 一般內建瀏覽器則靠 openExternalBrowser=1。
+ * 打不開時一律呼叫 onFailed 留在原頁。不在 LIFF 裡就交給 outsideLiff。
  * allowInit：init 可能直接跳到授權頁，登入失敗畫面不能用。
  */
-export async function openPortalInExternalBrowser(
-  origin: string,
+export async function openUrlInExternalBrowser(
+  url: string,
   allowInit: boolean,
   onFailed: () => void,
+  outsideLiff: () => void,
 ): Promise<void> {
   let inClient = isLiffUa(navigator.userAgent ?? "");
   try {
@@ -68,7 +69,7 @@ export async function openPortalInExternalBrowser(
     if (inClient) {
       // iOS 的 openWindow 不用 init；其他（含回報 web 的 iPad 桌面 UA）沒 init 打不開。
       if (allowInit && liff.getOS() !== "ios") await ensureLiffInit(liff);
-      liff.openWindow({ url: portalUrl(origin), external: true });
+      liff.openWindow({ url, external: true });
       ifStillVisible(onFailed);
       return;
     }
@@ -78,7 +79,18 @@ export async function openPortalInExternalBrowser(
       return;
     }
   }
-  window.location.href = externalPortalUrl(origin);
+  outsideLiff();
+}
+
+/** 用手機瀏覽器打開員工入口。LINE 一般內建瀏覽器靠 openExternalBrowser=1。 */
+export function openPortalInExternalBrowser(
+  origin: string,
+  allowInit: boolean,
+  onFailed: () => void,
+): Promise<void> {
+  return openUrlInExternalBrowser(portalUrl(origin), allowInit, onFailed, () => {
+    window.location.href = externalPortalUrl(origin);
+  });
 }
 
 /** 從頭登入：清掉可能失效的 LIFF 登入，整頁重新載入讓 SDK 重新初始化、重新授權。 */
